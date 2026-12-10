@@ -2,13 +2,63 @@ package desktop
 
 import "image"
 
+// TaskState 表示工作台后台任务的互斥状态。
+//
+// 单本加载、单本转换与批量转换共用这一份状态：同一时刻只允许一个任务运行。
+// 之前分别用 Busy / Batch.Running 两个布尔判断，两套标志互不相干，
+// 批量运行中仍能再启动单本转换，两个 converter 会对同一个 stem+".epub"
+// 各做一次 tmp+rename，后写覆盖前写。
+type TaskState int
+
+const (
+	// TaskIdle 空闲，可以启动任意任务。
+	TaskIdle TaskState = iota
+	// TaskLoading 正在加载 TXT 并识别章节。
+	TaskLoading
+	// TaskConverting 正在生成单本 EPUB/MOBI。
+	TaskConverting
+	// TaskBatch 正在批量转换目录。
+	TaskBatch
+)
+
+// Busy 报告该状态是否表示有后台任务在运行（UI 禁用逻辑统一读它）。
+func (s TaskState) Busy() bool { return s != TaskIdle }
+
+// Label 返回用于提示文案的中文状态名。
+func (s TaskState) Label() string {
+	switch s {
+	case TaskLoading:
+		return "正在加载 TXT"
+	case TaskConverting:
+		return "正在生成 EPUB"
+	case TaskBatch:
+		return "正在批量转换"
+	default:
+		return "空闲"
+	}
+}
+
+// String 便于日志与测试断言。
+func (s TaskState) String() string {
+	switch s {
+	case TaskLoading:
+		return "loading"
+	case TaskConverting:
+		return "converting"
+	case TaskBatch:
+		return "batch"
+	default:
+		return "idle"
+	}
+}
+
 // SplitConfig 描述章节切分相关参数（与原版 EasyPub config.xml 对齐）。
 type SplitConfig struct {
 	Mode                  string   // auto | simple | full | count | whole
 	SplitCount            int      // 按字数分章时的每章字数
 	FullReg               string   // 完整正则
 	SimpleRegP1           string   // 简易正则前段
-	SimpleRegP2           int      // 0=阿拉伯数字, 1=中文数字
+	SimpleRegP2           int      // 序号类型: 0=阿拉伯/中文数字混合, 1=仅中文数字, 2=仅阿拉伯数字
 	SimpleRegP3           string   // 简易正则尾段
 	SimpleRegExt          string   // 简易正则扩展尾段
 	SimpleRegLeadingSpace bool     // 允许行首空白
@@ -72,6 +122,8 @@ type LoadedBook struct {
 	TotalLines    int
 	TotalChars    int
 	InferredTitle string
+	// LossyDecode 表示源文件存在无法解码的字节，已被替换为 U+FFFD。
+	LossyDecode bool
 }
 
 // ChapterItem 是可视化章节管理器中的单条章节记录。
@@ -112,10 +164,13 @@ type ConvertRequest struct {
 	Author         string
 	OutputPath     string
 	CoverImagePath string
-	Split          SplitConfig
-	Style          StyleConfig
-	Advanced       AdvancedConfig
-	Chapters       []ChapterItem
+	// ConfigPath 是当前生效的 config.xml（用户导入过外部配置时指向该文件），
+	// 保证转换读取的配置与设置页保存的是同一份。
+	ConfigPath string
+	Split      SplitConfig
+	Style      StyleConfig
+	Advanced   AdvancedConfig
+	Chapters   []ChapterItem
 }
 
 // ConvertResponse 是单本转换结果。
@@ -125,6 +180,13 @@ type ConvertResponse struct {
 	ChapterCount int
 	Encoding     string
 	DurationMs   int64
+	// Partial 表示 EPUB 已成功落盘但 MOBI 阶段失败：结果算"部分成功"，
+	// 调用方仍应记录 EpubPath 以便"打开所在目录"可用。
+	Partial bool
+	// Warning 是成功但有降级的提示（MOBI 失败原因、编码有损等），可直接展示给用户。
+	Warning string
+	// Renamed 表示目标文件已存在，实际写入的是自动递增的新路径（EpubPath 为真实路径）。
+	Renamed bool
 }
 
 // BatchRequest 是批量目录转换请求。
@@ -158,6 +220,7 @@ type BatchResponse struct {
 	Succeeded  int
 	Skipped    int
 	Failed     int
+	Canceled   int
 	DurationMs int64
 	Items      []BatchItemResult
 }

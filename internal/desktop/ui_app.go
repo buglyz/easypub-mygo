@@ -80,18 +80,17 @@ func (a *AppUI) Invalidate() {
 		return
 	}
 	a.WS.Lock()
-	running := a.WS.Batch.Running
+	task := a.WS.Task
 	done := a.WS.Batch.Done
 	total := a.WS.Batch.Total
-	busy := a.WS.Busy
 	a.WS.Unlock()
 
-	if running && total > 0 {
+	if task == TaskBatch && total > 0 {
 		a.Win.SetProgressBar(mygo.ProgressBar{
 			State: mygo.ProgressNormal,
 			Value: float64(done) / float64(total),
 		})
-	} else if busy {
+	} else if task.Busy() {
 		a.Win.SetProgressBar(mygo.ProgressBar{State: mygo.ProgressIndeterminate})
 	} else {
 		a.Win.SetProgressBar(mygo.ProgressBar{State: mygo.ProgressNone})
@@ -119,7 +118,7 @@ func (a *AppUI) BuildSidebar(c *ui.Context) {
 			chapCount++
 		}
 	}
-	batchRunning := a.WS.Batch.Running
+	batchRunning := a.WS.Task == TaskBatch
 	batchDone := a.WS.Batch.Done
 	batchTotal := a.WS.Batch.Total
 	a.WS.Unlock()
@@ -202,9 +201,8 @@ func (a *AppUI) BuildLeftToolbar(c *ui.Context) {
 	}
 	if sidebar.IconButton(c, pinIcon, pinTip).Clicked() {
 		next := !onTop
-		a.WS.Lock()
-		a.WS.Cfg.Advanced.AlwaysOnTop = next
-		a.WS.Unlock()
+		// 字段级 setter：设置页也改同一字段，两边各自整体写回会互相还原。
+		a.WS.SetAlwaysOnTop(next)
 		if a.Win != nil {
 			a.Win.SetAlwaysOnTop(next)
 		}
@@ -223,10 +221,11 @@ func (a *AppUI) BuildContentTitle(c *ui.Context) {
 	a.WS.Lock()
 	active := a.WS.ActivePage
 	book := a.WS.Book
-	busy := a.WS.Busy
+	task := a.WS.Task
 	a.WS.Unlock()
 
 	pageTitle := pageTitleFor(active)
+	busy := task.Busy()
 
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).PaddingRight(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Grow(1).Shrink(1).Children(func() {

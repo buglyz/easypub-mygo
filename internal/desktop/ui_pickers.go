@@ -8,7 +8,8 @@ import (
 )
 
 func (a *AppUI) pickTxtFileAsync() {
-	go func() {
+	// 系统模态对话框不计入 WaitGroup（可能长时间停留），但同样需要 recover 保护。
+	a.WS.safeGoDetached(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: a.Win,
 			Title:  "选择要转换的 TXT 文件",
@@ -20,11 +21,11 @@ func (a *AppUI) pickTxtFileAsync() {
 			return
 		}
 		a.WS.LoadBookAsync(paths[0])
-	}()
+	})
 }
 
 func (a *AppUI) pickCoverImageAsync() {
-	go func() {
+	a.WS.safeGoDetached(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: a.Win,
 			Title:  "选择封面图片",
@@ -44,11 +45,11 @@ func (a *AppUI) pickCoverImageAsync() {
 		a.WS.Cover = info
 		a.WS.Unlock()
 		a.WS.SetToast("已选择封面: "+filepath.Base(paths[0]), false)
-	}()
+	})
 }
 
 func (a *AppUI) pickDirectoryAsync(title string, onPicked func(dir string)) {
-	go func() {
+	a.WS.safeGoDetached(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:    a.Win,
 			Title:     title,
@@ -58,11 +59,11 @@ func (a *AppUI) pickDirectoryAsync(title string, onPicked func(dir string)) {
 			return
 		}
 		onPicked(paths[0])
-	}()
+	})
 }
 
 func (a *AppUI) pickConfigFileAsync() {
-	go func() {
+	a.WS.safeGoDetached(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: a.Win,
 			Title:  "选择 EasyPub config.xml",
@@ -86,5 +87,5 @@ func (a *AppUI) pickConfigFileAsync() {
 			a.Win.SetAlwaysOnTop(cfg.Advanced.AlwaysOnTop)
 		}
 		a.WS.SetToast("已加载配置: "+filepath.Base(paths[0]), false)
-	}()
+	})
 }

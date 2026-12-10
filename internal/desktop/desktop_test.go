@@ -3,13 +3,18 @@ package desktop
 import (
 	"archive/zip"
 	"context"
+	"html"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/buglyz/easypub-mygo/internal/batch"
+	"github.com/buglyz/easypub-mygo/internal/txt"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/theme"
 )
@@ -302,4 +307,444 @@ func TestHeadlessNativeUIRender(t *testing.T) {
 	ws.ShowSplitRuleDialog = false
 	ws.ShowInsertDialog = true
 	renderFrame()
+}
+
+// TestTaskStateMutualExclusion 覆盖"单本转换与批量转换互斥"：
+// 批量运行中不得启动单本转换，单本转换/加载中不得启动批量或重新导入。
+func TestTaskStateMutualExclusion(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService("test", dir)
+	ws := NewWorkspace(svc, nil)
+
+	ws.Lock()
+	ws.Book = &LoadedBook{FileName: "x.txt", Path: filepath.Join(dir, "x.txt")}
+	ws.BatchInputDir = dir
+	ws.Task = TaskBatch
+	ws.Unlock()
+
+	ws.StartConvertAsync()
+	ws.Lock()
+	if ws.Task != TaskBatch {
+		t.Fatalf("批量转换中启动单本转换应被拒绝, Task=%s", ws.Task)
+	}
+	if ws.LastConvert != nil {
+		t.Fatalf("被拒绝的转换不应产生结果: %+v", ws.LastConvert)
+	}
+	ws.Task = TaskConverting
+	ws.Unlock()
+
+	ws.StartBatchAsync()
+	ws.Lock()
+	if ws.Task != TaskConverting || ws.Batch.Running {
+		t.Fatalf("单本转换中启动批量应被拒绝, Task=%s Running=%v", ws.Task, ws.Batch.Running)
+	}
+	ws.Unlock()
+
+	ws.LoadBookAsync(filepath.Join(dir, "no-such.txt"))
+	ws.Lock()
+	if ws.Task != TaskConverting {
+		t.Fatalf("转换中导入 TXT 应被拒绝, Task=%s", ws.Task)
+	}
+	ws.Unlock()
+
+	if !TaskBatch.Busy() || TaskIdle.Busy() {
+		t.Fatalf("TaskState.Busy 语义错误")
+	}
+}
+
+// TestResolveOutputPathAvoidsOverwrite 覆盖"单本转换静默覆盖已有文件"：
+// 目标存在时自动递增为 "name (1).epub"。
+func TestResolveOutputPathAvoidsOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "book.txt")
+	if err := os.WriteFile(src, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(dir, "book.epub")
+	if err := os.WriteFile(first, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p, conflict := resolveOutputPath(src, "", AdvancedConfig{OutputToSrc: true})
+	want := filepath.Join(dir, "book (1).epub")
+	if !conflict || p != want {
+		t.Fatalf("冲突时应改名: got=%q conflict=%v want=%q", p, conflict, want)
+	}
+
+	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p2, conflict2 := resolveOutputPath(src, "", AdvancedConfig{OutputToSrc: true})
+	if !conflict2 || p2 != filepath.Join(dir, "book (2).epub") {
+		t.Fatalf("第二次冲突应递增: got=%q conflict=%v", p2, conflict2)
+	}
+
+	p3, conflict3 := resolveOutputPath(src, filepath.Join(dir, "custom"), AdvancedConfig{})
+	if conflict3 || p3 != filepath.Join(dir, "custom.epub") {
+		t.Fatalf("无冲突且缺后缀时应补 .epub: got=%q conflict=%v", p3, conflict3)
+	}
+}
+
+// TestConvertAvoidsOverwritingExistingEpub 端到端验证：已有同名 EPUB 时不覆盖，改写到 (1)。
+func TestConvertAvoidsOverwritingExistingEpub(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService("test", dir)
+	txtPath := filepath.Join(dir, "novel.txt")
+	if err := os.WriteFile(txtPath, []byte("第1章 初遇\n　　正文内容。\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := svc.LoadTxtFile(txtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := svc.LoadConfig()
+
+	target := filepath.Join(dir, "novel.epub")
+	if err := os.WriteFile(target, []byte("旧产物"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := svc.ConvertCurrent(context.Background(), ConvertRequest{
+		Title:    loaded.InferredTitle,
+		Split:    cfg.Split,
+		Style:    cfg.Style,
+		Advanced: cfg.Advanced,
+	})
+	if err != nil {
+		t.Fatalf("ConvertCurrent: %v", err)
+	}
+	want := filepath.Join(dir, "novel (1).epub")
+	if !res.Renamed || res.EpubPath != want {
+		t.Fatalf("应改写到 %q, 实际 %q (Renamed=%v)", want, res.EpubPath, res.Renamed)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "旧产物" {
+		t.Fatalf("原文件被覆盖: err=%v content=%q", err, string(b))
+	}
+	if _, err := os.Stat(want); err != nil {
+		t.Fatalf("新产物不存在: %v", err)
+	}
+}
+
+// TestBatchCanceledIsNotFailure 覆盖"取消批量被计成失败"：
+// 取消的文件单独统计，不计入 Failed。
+func TestBatchCanceledIsNotFailure(t *testing.T) {
+	dir := t.TempDir()
+	inDir := filepath.Join(dir, "in")
+	outDir := filepath.Join(dir, "out")
+	if err := os.MkdirAll(inDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(inDir, name), []byte("第1章 开始\n正文内容。\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc := NewService("test", dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var canceledSeen atomic.Int64
+	resp, err := svc.RunBatchConvert(ctx, BatchRequest{
+		InputDir:  inDir,
+		OutputDir: outDir,
+		Jobs:      2,
+	}, func(done, total int, item BatchItemResult) {
+		if item.Status == "canceled" {
+			canceledSeen.Add(1)
+		}
+	})
+	if err != nil {
+		t.Fatalf("RunBatchConvert: %v", err)
+	}
+	if resp.Total != 2 || resp.Canceled != 2 || resp.Failed != 0 || resp.Succeeded != 0 {
+		t.Fatalf("取消应单独统计: %+v", resp)
+	}
+	if canceledSeen.Load() != 2 {
+		t.Fatalf("进度回调未上报 canceled: %d", canceledSeen.Load())
+	}
+	for _, it := range resp.Items {
+		if it.Status != "canceled" {
+			t.Fatalf("取消的文件状态应为 canceled: %+v", it)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "a.epub")); err == nil {
+		t.Fatalf("取消后不应产生产物")
+	}
+
+	// 结果映射：ErrCanceled 不落入 failed 分支。
+	if got := batchResultToItem(batch.Result{Input: "x.txt", Err: batch.ErrCanceled}).Status; got != "canceled" {
+		t.Fatalf("ErrCanceled 映射为 %q, 期望 canceled", got)
+	}
+	if got := batchResultToItem(batch.Result{Input: "x.txt", Err: context.Canceled}).Status; got != "canceled" {
+		t.Fatalf("context.Canceled 映射为 %q, 期望 canceled", got)
+	}
+}
+
+// TestBodyStartUnifiedForPreviewAndExport 覆盖"标题行是否计入正文"的不一致：
+// 手动插章且标题与首行不同时，预览与导出必须给出同样的正文。
+func TestBodyStartUnifiedForPreviewAndExport(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService("test", dir)
+	txtPath := filepath.Join(dir, "manual.txt")
+	raw := "第1章 开端\n段落一\n手动切分点\n段落二\n"
+	if err := os.WriteFile(txtPath, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LoadTxtFile(txtPath); err != nil {
+		t.Fatal(err)
+	}
+	cfg := svc.LoadConfig()
+	chs, err := svc.DetectChapters(cfg.Split)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := svc.InsertChapterAtLine(chs, 3, "第2章 手动插入", cfg.Split)
+	if err != nil {
+		t.Fatalf("InsertChapterAtLine: %v", err)
+	}
+
+	var manual *ChapterItem
+	for i := range updated {
+		if updated[i].Title == "第2章 手动插入" {
+			manual = &updated[i]
+			break
+		}
+	}
+	if manual == nil {
+		t.Fatalf("未找到手动插入的章节: %+v", updated)
+	}
+
+	preview, err := svc.GetChapterPreview(*manual, cfg.Split)
+	if err != nil {
+		t.Fatalf("GetChapterPreview: %v", err)
+	}
+	previewText := strings.Join(preview.Paragraphs, "\n")
+	if strings.Contains(previewText, "手动切分点") {
+		t.Fatalf("标题行不应计入正文预览: %v", preview.Paragraphs)
+	}
+	if !strings.Contains(previewText, "段落二") {
+		t.Fatalf("正文预览缺少内容: %v", preview.Paragraphs)
+	}
+
+	svc.mu.RLock()
+	lines := svc.lines
+	svc.mu.RUnlock()
+	exported := buildEditedChapters(lines, updated, cfg.Split, splitConfigToTxtOptions(cfg.Split))
+	var exp *txt.Chapter
+	for i := range exported {
+		if exported[i].Title == "第2章 手动插入" {
+			exp = &exported[i]
+			break
+		}
+	}
+	if exp == nil {
+		t.Fatalf("导出章节缺少手动插入章: %+v", exported)
+	}
+	if len(exp.Body) != len(preview.Paragraphs) {
+		t.Fatalf("预览 %d 段 / 导出 %d 段不一致: preview=%v body=%v",
+			len(preview.Paragraphs), len(exp.Body), preview.Paragraphs, exp.Body)
+	}
+	for i := range exp.Body {
+		if html.UnescapeString(exp.Body[i]) != preview.Paragraphs[i] {
+			t.Fatalf("第 %d 段不一致: 导出=%q 预览=%q", i, html.UnescapeString(exp.Body[i]), preview.Paragraphs[i])
+		}
+	}
+	if exp.CharCount != preview.CharCount || manual.CharCount != preview.CharCount {
+		t.Fatalf("字数不一致: 导出=%d 预览=%d 章节项=%d", exp.CharCount, preview.CharCount, manual.CharCount)
+	}
+}
+
+// TestLoadTxtTolerantLossyDecode 覆盖"一个坏字节整本失败"：
+// 坏字节被替换为 U+FFFD 并标记 LossyDecode，而不是直接报错。
+func TestLoadTxtTolerantLossyDecode(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "lossy.txt")
+	content := append([]byte{0xEF, 0xBB, 0xBF}, []byte("第1章 开始\n正文")...)
+	content = append(content, 0xFF, '\n')
+	if err := os.WriteFile(p, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService("test", dir)
+	book, err := svc.LoadTxtFile(p)
+	if err != nil {
+		t.Fatalf("容错解码不应整本失败: %v", err)
+	}
+	if !book.LossyDecode {
+		t.Fatalf("应标记 LossyDecode: %+v", book)
+	}
+	if book.Encoding != "UTF-8" {
+		t.Fatalf("编码=%q, 期望 UTF-8", book.Encoding)
+	}
+	if book.TotalLines < 2 || book.TotalChars == 0 {
+		t.Fatalf("解码内容异常: %+v", book)
+	}
+}
+
+// TestSettingsSettersDoNotClobberAlwaysOnTop 覆盖"设置页与侧边栏双写互相还原"：
+// 字段级 setter 不得把图钉刚改的 AlwaysOnTop 用旧快照写回。
+func TestSettingsSettersDoNotClobberAlwaysOnTop(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService("test", dir)
+	ws := NewWorkspace(svc, nil)
+
+	ws.SetAlwaysOnTop(true) // 侧边栏图钉
+	ws.SetOutputToSrc(false)
+	ws.SetOutputFolder(dir)
+	ws.SetKindleGenCompress(0) // 显式选择"不压缩 (-c0)"
+	ws.SetEnableMobi(true)
+
+	ws.Lock()
+	got := ws.Cfg.Advanced
+	ws.Unlock()
+	if !got.AlwaysOnTop {
+		t.Fatalf("置顶被设置页写回还原: %+v", got)
+	}
+	if got.OutputToSrc {
+		t.Fatalf("OutputToSrc 未生效: %+v", got)
+	}
+	if got.OutputFolder != dir {
+		t.Fatalf("OutputFolder=%q, 期望 %q", got.OutputFolder, dir)
+	}
+	if got.KindleGenCompress != 0 || !got.EnableMobi {
+		t.Fatalf("MOBI 选项未生效: %+v", got)
+	}
+}
+
+// TestConvertWithExternalConfigPath 覆盖"单本转换忽略导入的外部 config.xml"：
+// 传入外部配置时按它读取（与保存同源）；外部配置损坏时回落工作目录配置，而不是整本失败。
+func TestConvertWithExternalConfigPath(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService("test", dir)
+	txtPath := filepath.Join(dir, "ext.txt")
+	if err := os.WriteFile(txtPath, []byte("第1章 开始\n　　正文内容。\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := svc.LoadTxtFile(txtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := svc.LoadConfig()
+
+	extDir := filepath.Join(dir, "extcfg")
+	if err := os.MkdirAll(extDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extPath := filepath.Join(extDir, "config.xml")
+	extCfg := cfg
+	extCfg.ConfigPath = extPath
+	if err := svc.SaveConfig(extCfg); err != nil {
+		t.Fatalf("生成外部配置失败: %v", err)
+	}
+
+	req := ConvertRequest{
+		Title:      loaded.InferredTitle,
+		ConfigPath: extPath,
+		Split:      cfg.Split,
+		Style:      cfg.Style,
+		Advanced:   AdvancedConfig{OutputToSrc: true},
+	}
+	res, err := svc.ConvertCurrent(context.Background(), req)
+	if err != nil {
+		t.Fatalf("带外部配置的转换失败: %v", err)
+	}
+	if res.ChapterCount == 0 {
+		t.Fatalf("外部配置转换结果异常: %+v", res)
+	}
+
+	// 外部配置损坏：应回落工作目录配置继续转换。
+	if err := os.WriteFile(extPath, []byte("<not-xml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req.OutputPath = filepath.Join(dir, "fallback.epub")
+	if _, err := svc.ConvertCurrent(context.Background(), req); err != nil {
+		t.Fatalf("损坏的外部配置应回落而不是失败: %v", err)
+	}
+}
+
+// TestBackgroundPanicRecoveredAndStateReset 覆盖"后台 goroutine 无 recover"：
+// 任务 panic 时不得拖垮进程，且必须把互斥状态复位成空闲，否则工作台永久卡住。
+func TestBackgroundPanicRecoveredAndStateReset(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService("test", dir)
+	ws := NewWorkspace(svc, nil)
+
+	ws.Lock()
+	ws.Task = TaskConverting
+	ws.Batch.Running = true
+	started := make(chan struct{})
+	ws.startTaskLocked(func() {
+		close(started)
+		panic("boom")
+	})
+	ws.Unlock()
+	<-started
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		ws.Lock()
+		task := ws.Task
+		msg := ws.ToastMessage
+		running := ws.Batch.Running
+		ws.Unlock()
+		if task == TaskIdle && !running && strings.Contains(msg, "后台任务异常") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("panic 后状态未复位: task=%s running=%v msg=%q", task, running, msg)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestKindleGenCompressLevelsApplied 覆盖"不压缩 (-c0) 不生效"：
+// 桌面端恒传 KindleGenCompressSet=true，所以 0 必须真的落到 MOBI 引擎上
+// （-c0 的体积应明显大于 -c1 的 LZ77 压缩）。
+func TestKindleGenCompressLevelsApplied(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService("test", dir)
+
+	var sb strings.Builder
+	for i := 0; i < 40; i++ {
+		sb.WriteString("第1章 压缩测试\n")
+		sb.WriteString(strings.Repeat("这是一段用来测试 MOBI 压缩级别差异的正文内容。", 40))
+		sb.WriteString("\n")
+	}
+	txtPath := filepath.Join(dir, "big.txt")
+	if err := os.WriteFile(txtPath, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LoadTxtFile(txtPath); err != nil {
+		t.Fatal(err)
+	}
+	cfg := svc.LoadConfig()
+
+	sizes := map[int]int64{}
+	for _, lvl := range []int{0, 1} {
+		res, err := svc.ConvertCurrent(context.Background(), ConvertRequest{
+			Title:      "压缩级别测试",
+			OutputPath: filepath.Join(dir, "c"+strconv.Itoa(lvl)+".epub"),
+			Split:      cfg.Split,
+			Style:      cfg.Style,
+			Advanced:   AdvancedConfig{EnableMobi: true, KindleGenCompress: lvl},
+		})
+		if err != nil {
+			t.Fatalf("compress=%d 转换失败: %v", lvl, err)
+		}
+		if res.Partial || res.MobiPath == "" {
+			t.Skipf("MOBI 引擎不可用，跳过压缩级别验证: %s", res.Warning)
+		}
+		fi, serr := os.Stat(res.MobiPath)
+		if serr != nil {
+			t.Fatalf("compress=%d 未生成 MOBI: %v", lvl, serr)
+		}
+		sizes[lvl] = fi.Size()
+	}
+	if sizes[0] <= sizes[1] {
+		t.Fatalf("-c0 应比 -c1 更大（未压缩）: c0=%d c1=%d", sizes[0], sizes[1])
+	}
 }

@@ -17,7 +17,13 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 	ver := a.WS.Service.Version()
 	a.WS.Unlock()
 
-	dirty := false
+	// 只把 Cfg.Advanced 当渲染初值：任何控件变更都走字段级 setter，
+	// 不再把整份 AdvancedConfig 写回，避免用旧值还原侧边栏图钉刚改的 AlwaysOnTop。
+	outToSrc := adv.OutputToSrc
+	outFolder := adv.OutputFolder
+	enableMobi := adv.EnableMobi
+	compress := adv.KindleGenCompress
+	alwaysOnTop := adv.AlwaysOnTop
 
 	ui.Scroll(c).Fill().Padding(24, 32).Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -27,21 +33,19 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 					sectionLabel(c, "输出目录策略")
 
-					if components.Switch(c, &adv.OutputToSrc, "默认输出到源 TXT 所在目录").Changed() {
-						dirty = true
+					if components.Switch(c, &outToSrc, "默认输出到源 TXT 所在目录").Changed() {
+						a.WS.SetOutputToSrc(outToSrc)
 					}
-					if !adv.OutputToSrc {
+					if !outToSrc {
 						fieldRow(c, "指定统一输出目录", func() {
 							ui.Row(c).FillWidth().Gap(8).Children(func() {
-								box := components.TextBox(c, &adv.OutputFolder, components.TextBoxOptions{}).Grow(1).Shrink(1).Placeholder("选择默认输出文件夹")
+								box := components.TextBox(c, &outFolder, components.TextBoxOptions{}).Grow(1).Shrink(1).Placeholder("选择默认输出文件夹")
 								if box.Changed() {
-									dirty = true
+									a.WS.SetOutputFolder(outFolder)
 								}
 								if components.Button(c, "浏览", components.ButtonOutline).Height(32).FontSize(12).Clicked() {
 									a.pickDirectoryAsync("选择默认输出目录", func(dir string) {
-										a.WS.Lock()
-										a.WS.Cfg.Advanced.OutputFolder = dir
-										a.WS.Unlock()
+										a.WS.SetOutputFolder(dir)
 										a.Invalidate()
 									})
 								}
@@ -55,11 +59,11 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 					sectionLabel(c, "MOBI 生成（内置纯 Go 引擎，免安装 KindleGen）")
 
-					if components.Switch(c, &adv.EnableMobi, "生成 EPUB 后自动输出 MOBI（支持全平台/ARM）").Changed() {
-						dirty = true
+					if components.Switch(c, &enableMobi, "生成 EPUB 后自动输出 MOBI（支持全平台/ARM）").Changed() {
+						a.WS.SetEnableMobi(enableMobi)
 					}
 
-					if adv.EnableMobi {
+					if enableMobi {
 						ui.Row(c).FillWidth().Gap(14).Children(func() {
 							ui.Column(c).Width(240).Gap(5).Children(func() {
 								ui.Text(c, "压缩算法").FontSize(12).TextColor(th.Text)
@@ -68,10 +72,10 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 									{Value: 1, Label: "PalmDOC LZ77 标准压缩 (-c1)"},
 									{Value: 2, Label: "HUFF/CDIC 高压缩 (-c2)"},
 								}
-								sel := components.NativeSelect(c, &adv.KindleGenCompress, compOpts)
+								sel := components.NativeSelect(c, &compress, compOpts)
 								sel.Trigger.FillWidth()
 								if sel.Changed() {
-									dirty = true
+									a.WS.SetKindleGenCompress(compress)
 								}
 							})
 							ui.Column(c).Grow(1).Shrink(1).Gap(5).Children(func() {
@@ -95,16 +99,14 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 							n := components.NumberInput(c, &thVal, 50, 5000, 50)
 							n.FillWidth()
 							if n.Changed() {
-								a.WS.Lock()
-								a.WS.ShortChapThreshold = int(math.Round(thVal))
-								a.WS.Unlock()
+								a.WS.SetShortChapThreshold(int(math.Round(thVal)))
 							}
 						})
 						ui.Column(c).Grow(1).PaddingTop(16).Children(func() {
-							if components.Switch(c, &adv.AlwaysOnTop, "窗口总在最前").Changed() {
-								dirty = true
+							if components.Switch(c, &alwaysOnTop, "窗口总在最前").Changed() {
+								a.WS.SetAlwaysOnTop(alwaysOnTop)
 								if a.Win != nil {
-									a.Win.SetAlwaysOnTop(adv.AlwaysOnTop)
+									a.Win.SetAlwaysOnTop(alwaysOnTop)
 								}
 							}
 						})
@@ -130,12 +132,6 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 
 				ui.Text(c, "EasyPub Desktop "+ver+" · Powered by MyGo & Onevra").
 					FontSize(11).TextColor(th.TextMuted).FillWidth().TextAlign(ui.Center)
-
-				if dirty {
-					a.WS.Lock()
-					a.WS.Cfg.Advanced = adv
-					a.WS.Unlock()
-				}
 			})
 		})
 	})

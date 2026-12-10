@@ -85,9 +85,14 @@ func (s *Service) LoadTxtFile(path string) (*LoadedBook, error) {
 		return nil, fmt.Errorf("请选择 TXT 文件而非目录")
 	}
 
-	text, enc, err := txt.ReadFileEncoded(path)
-	if err != nil {
-		return nil, fmt.Errorf("读取并识别编码失败: %w", err)
+	// 用容错解码：个别坏字节不应该让整本书打不开，解码有损时通过 LossyDecode 提示用户。
+	data, rerr := os.ReadFile(path)
+	if rerr != nil {
+		return nil, fmt.Errorf("读取文件失败: %w", rerr)
+	}
+	text, enc, lossy, derr := util.DetectAndDecodeTolerant(data)
+	if derr != nil {
+		return nil, fmt.Errorf("识别编码失败: %w", derr)
 	}
 	norm := util.NormalizeEOL(text)
 	lines := strings.Split(norm, "\n")
@@ -116,6 +121,7 @@ func (s *Service) LoadTxtFile(path string) (*LoadedBook, error) {
 		TotalLines:    len(lines),
 		TotalChars:    totalChars,
 		InferredTitle: converter.InferTitle(norm, path),
+		LossyDecode:   lossy,
 	}, nil
 }
 
@@ -173,17 +179,8 @@ func (s *Service) GetChapterPreview(item ChapterItem, cfg SplitConfig) (*Chapter
 	}
 	startIdx, endIdx := clampLineRange(item.StartLine, item.EndLine, len(lines))
 
-	bodyStart := startIdx
-	if strings.TrimSpace(item.Title) != "" && startIdx < endIdx {
-		if strings.TrimSpace(lines[startIdx]) == strings.TrimSpace(item.Title) || !item.Custom {
-			if cfg.Mode != "count" && cfg.Mode != "whole" {
-				bodyStart = startIdx + 1
-			}
-		}
-	}
-
 	opt := splitConfigToTxtOptions(cfg)
-	escapedBody, charCount := txt.AssembleBody(lines, bodyStart, endIdx, opt)
+	escapedBody, charCount := txt.AssembleBody(lines, bodyStartFor(item, lines, cfg), endIdx, opt)
 
 	const maxPreviewParas = 300
 	truncated := false
@@ -272,11 +269,7 @@ func (s *Service) InsertChapterAtLine(existing []ChapterItem, lineNo int, title 
 		}
 		updated[i].EndLine = endLine
 		updated[i].LineCount = endLine - updated[i].StartLine + 1
-		bodyStart := updated[i].StartLine - 1
-		if strings.TrimSpace(updated[i].Title) != "" && cfg.Mode != "count" && cfg.Mode != "whole" && bodyStart+1 < endLine {
-			bodyStart++
-		}
-		_, updated[i].CharCount = txt.AssembleBody(lines, bodyStart, endLine, opt)
+		_, updated[i].CharCount = txt.AssembleBody(lines, bodyStartFor(updated[i], lines, cfg), endLine, opt)
 	}
 	return updated, nil
 }
@@ -336,6 +329,26 @@ func clampLineRange(startLine, endLine, total int) (int, int) {
 		e = total
 	}
 	return s, e
+}
+
+// bodyStartFor 统一计算章节正文的起始索引（0-based，作为 txt.AssembleBody 的起点）。
+//
+// 章节预览、导出 EPUB 与手动插章后的字数重算必须共用同一判断，
+// 否则"手动插章"且标题与首行不同时会出现预览多一行、EPUB 少一行。
+// 规则：标题非空且不是按字数/整本模式时，标题行单独成标题，不计入正文；
+// 单行章节无法拆出正文，保留该行。
+func bodyStartFor(item ChapterItem, lines []string, cfg SplitConfig) int {
+	startIdx, endIdx := clampLineRange(item.StartLine, item.EndLine, len(lines))
+	if strings.TrimSpace(item.Title) == "" {
+		return startIdx
+	}
+	if cfg.Mode == "count" || cfg.Mode == "whole" {
+		return startIdx
+	}
+	if startIdx < endIdx {
+		return startIdx + 1
+	}
+	return startIdx
 }
 
 func filterNonEmpty(list []string) []string {

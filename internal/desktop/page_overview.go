@@ -17,7 +17,7 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 	author := a.WS.Author
 	outputPath := a.WS.OutputPath
 	cover := a.WS.Cover
-	busy := a.WS.Busy
+	busy := a.WS.Task.Busy()
 	busyMsg := a.WS.BusyMessage
 	lastConvert := a.WS.LastConvert
 	totalChaps := len(a.WS.Chapters)
@@ -48,11 +48,19 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 							ui.Row(c).AlignItems(ui.Center).Gap(6).Wrap().Children(func() {
 								components.Badge(c, book.Encoding, components.BadgeOptions{Tone: components.BadgeNeutral})
+								if book.LossyDecode {
+									components.Badge(c, "编码有损", components.BadgeOptions{Tone: components.BadgeWarning})
+								}
 								components.Badge(c, fmt.Sprintf("有效章节 %d / %d", normalChaps, totalChaps), components.BadgeOptions{Tone: components.BadgeAccent})
 								components.Badge(c, formatCharCount(book.TotalChars), components.BadgeOptions{Tone: components.BadgeNeutral})
 								components.Badge(c, formatFileSize(book.SizeBytes), components.BadgeOptions{Tone: components.BadgeNeutral})
 							})
 						})
+
+						if book.LossyDecode {
+							ui.Text(c, "源文件存在无法解码的字节，已被替换为“�”，建议核对正文；如需指定编码可先另存为 UTF-8 再导入。").
+								FontSize(11.5).TextColor(th.Warning).FillWidth()
+						}
 
 						fieldRow(c, "书名", func() {
 							box := components.TextBox(c, &title, components.TextBoxOptions{}).FillWidth().Placeholder("自动从文件名或首行推断")
@@ -115,18 +123,37 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 
 				// 最近转换结果卡片
 				if lastConvert != nil {
+					cardBorder := th.Success
+					if lastConvert.Partial {
+						cardBorder = th.Warning
+					}
 					ui.Row(c).FillWidth().Padding(16, 20).AlignItems(ui.Center).
 						Justify(ui.SpaceBetween).Gap(12).
-						Background(th.Surface).Border(1, th.Success).Radius(10).Children(func() {
+						Background(th.Surface).Border(1, cardBorder).Radius(10).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(10).Grow(1).Shrink(1).Children(func() {
-							components.Icon(c, lucide.Check()).Width(18).Height(18).TextColor(th.Success)
+							icon := lucide.Check()
+							if lastConvert.Partial {
+								icon = lucide.TriangleAlert()
+							}
+							components.Icon(c, icon).Width(18).Height(18).TextColor(cardBorder)
 							ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-								msg := fmt.Sprintf("已生成 %s（%d 章 · %d ms）",
-									filepath.Base(lastConvert.EpubPath), lastConvert.ChapterCount, lastConvert.DurationMs)
-								if lastConvert.MobiPath != "" {
-									msg += "，并同时生成 MOBI"
+								msg := ""
+								if lastConvert.Partial {
+									msg = fmt.Sprintf("EPUB 已生成 %s（%d 章），MOBI 未生成",
+										filepath.Base(lastConvert.EpubPath), lastConvert.ChapterCount)
+								} else {
+									msg = fmt.Sprintf("已生成 %s（%d 章 · %d ms）",
+										filepath.Base(lastConvert.EpubPath), lastConvert.ChapterCount, lastConvert.DurationMs)
+									if lastConvert.MobiPath != "" {
+										msg += "，并同时生成 MOBI"
+									}
 								}
 								ui.Text(c, msg).FontSize(13).Bold().TextColor(th.Text)
+								if lastConvert.Partial {
+									ui.Text(c, lastConvert.Warning).FontSize(11.5).TextColor(th.Warning)
+								} else if lastConvert.Warning != "" {
+									ui.Text(c, lastConvert.Warning).FontSize(11.5).TextColor(th.Warning)
+								}
 								ui.Text(c, lastConvert.EpubPath).FontSize(11.5).TextColor(th.TextMuted).TruncateMiddle()
 							})
 						})

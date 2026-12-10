@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -31,7 +32,7 @@ func (s *Service) ConvertCurrent(ctx context.Context, req ConvertRequest) (*Conv
 	}
 
 	start := time.Now()
-	outPath := resolveOutputPath(srcPath, req.OutputPath, req.Advanced)
+	outPath, renamed := resolveOutputPath(srcPath, req.OutputPath, req.Advanced)
 	txtOpt := splitConfigToTxtOptions(req.Split)
 
 	var chaptersOverride []txt.Chapter
@@ -43,12 +44,26 @@ func (s *Service) ConvertCurrent(ctx context.Context, req ConvertRequest) (*Conv
 	}
 
 	cfg := s.LoadConfig()
+	// 读取与保存同源：用户在设置页导入过外部 config.xml 时（req.ConfigPath 来自
+	// Workspace.Cfg.ConfigPath），转换也要读同一份，否则界面上的分章/排版设置
+	// 与实际生效的配置会不一致。
+	if p := strings.TrimSpace(req.ConfigPath); p != "" && fileExists(p) {
+		if c, cerr := s.LoadConfigFrom(p); cerr == nil {
+			cfg = c
+		}
+		// 解析失败时回落到工作目录配置：配置文件坏了不该让整本转换失败。
+	}
+	cfgPath := strings.TrimSpace(cfg.ConfigPath)
+	if cfgPath != "" && !fileExists(cfgPath) {
+		cfgPath = ""
+	}
 	co := converter.Options{
 		Input:             srcPath,
 		Output:            outPath,
 		Title:             strings.TrimSpace(req.Title),
 		Author:            strings.TrimSpace(req.Author),
 		BaseDir:           s.workDir,
+		ConfigPath:        cfgPath,
 		EReadersPath:      cfg.EReadersPath,
 		FontIndex:         req.Style.FontIndex,
 		EnableMobi:        req.Advanced.EnableMobi,
@@ -56,7 +71,10 @@ func (s *Service) ConvertCurrent(ctx context.Context, req ConvertRequest) (*Conv
 		CoverImagePath:    strings.TrimSpace(req.CoverImagePath),
 		ChaptersOverride:  chaptersOverride,
 		TXTOverrides:      &txtOpt,
+		TXTOverrideAll:    true,
 		KindleGenCompress: req.Advanced.KindleGenCompress,
+		// 桌面端 UI 始终有明确的 0/1/2 选择，0 就是"不压缩 (-c0)"，必须让零值生效。
+		KindleGenCompressSet: true,
 		CSSOverrides: &converter.CSSOverrides{
 			LineHeight:   req.Style.LineHeight,
 			FontSize:     req.Style.FontSize,
@@ -69,6 +87,27 @@ func (s *Service) ConvertCurrent(ctx context.Context, req ConvertRequest) (*Conv
 
 	res, err := converter.ConvertText(ctx, co, text, enc)
 	if err != nil {
+		// MOBI 阶段失败时 EPUB 已经落盘：返回部分成功结果，不要把产物丢掉。
+		if res != nil && res.EpubPath != "" {
+			cause := err
+			if u := errors.Unwrap(err); u != nil {
+				cause = u
+			}
+			warn := "EPUB 已生成，MOBI 失败: " + cause.Error()
+			if res.Warning != "" {
+				warn += "；" + res.Warning
+			}
+			return &ConvertResponse{
+				EpubPath:     res.EpubPath,
+				MobiPath:     res.MobiPath,
+				ChapterCount: res.ChapterCount,
+				Encoding:     res.Encoding,
+				DurationMs:   time.Since(start).Milliseconds(),
+				Partial:      true,
+				Warning:      warn,
+				Renamed:      renamed,
+			}, nil
+		}
 		return nil, err
 	}
 	return &ConvertResponse{
@@ -77,6 +116,8 @@ func (s *Service) ConvertCurrent(ctx context.Context, req ConvertRequest) (*Conv
 		ChapterCount: res.ChapterCount,
 		Encoding:     res.Encoding,
 		DurationMs:   time.Since(start).Milliseconds(),
+		Warning:      res.Warning,
+		Renamed:      renamed,
 	}, nil
 }
 
@@ -146,6 +187,8 @@ func (s *Service) RunBatchConvert(
 			resp.Succeeded++
 		case "skipped":
 			resp.Skipped++
+		case "canceled":
+			resp.Canceled++
 		default:
 			resp.Failed++
 		}
@@ -168,6 +211,10 @@ func batchResultToItem(r batch.Result) BatchItemResult {
 	case errors.Is(r.Err, batch.ErrSkipped):
 		item.Status = "skipped"
 		item.Error = "目标已存在，已跳过"
+	case errors.Is(r.Err, batch.ErrCanceled) || errors.Is(r.Err, context.Canceled):
+		// 取消是"中止"而不是"失败"，单独统计，避免被算进失败数报红。
+		item.Status = "canceled"
+		item.Error = "已取消"
 	default:
 		item.Status = "failed"
 		item.Error = r.Err.Error()
@@ -205,10 +252,7 @@ func buildEditedChapters(lines []string, items []ChapterItem, cfg SplitConfig, o
 			continue
 		}
 
-		bodyStart := startIdx
-		if strings.TrimSpace(it.Title) != "" && cfg.Mode != "count" && cfg.Mode != "whole" && startIdx < endIdx {
-			bodyStart = startIdx + 1
-		}
+		bodyStart := bodyStartFor(it, lines, cfg)
 		body, count := txt.AssembleBody(lines, bodyStart, endIdx, opt)
 		if len(body) == 0 && !opt.ForceEmptyChapter {
 			continue
@@ -224,18 +268,42 @@ func buildEditedChapters(lines []string, items []ChapterItem, cfg SplitConfig, o
 	return out
 }
 
-func resolveOutputPath(srcPath, explicitOut string, adv AdvancedConfig) string {
+// resolveOutputPath 计算本次实际写入的 EPUB 路径。
+//
+// 单本模式不做静默覆盖：目标已存在时自动改用 "name (1).epub" 并递增到不冲突，
+// conflict=true 表示发生过改名（批量模式的 SkipExisting 保护在 batch 包内，与此无关）。
+func resolveOutputPath(srcPath, explicitOut string, adv AdvancedConfig) (path string, conflict bool) {
+	var p string
 	if strings.TrimSpace(explicitOut) != "" {
-		p := strings.TrimSpace(explicitOut)
+		p = strings.TrimSpace(explicitOut)
 		if !strings.HasSuffix(strings.ToLower(p), ".epub") {
 			p += ".epub"
 		}
-		return p
+	} else {
+		stem := strings.TrimSuffix(filepath.Base(srcPath), filepath.Ext(srcPath))
+		outDir := filepath.Dir(srcPath)
+		if !adv.OutputToSrc && strings.TrimSpace(adv.OutputFolder) != "" {
+			outDir = strings.TrimSpace(adv.OutputFolder)
+		}
+		p = filepath.Join(outDir, stem+".epub")
 	}
-	stem := strings.TrimSuffix(filepath.Base(srcPath), filepath.Ext(srcPath))
-	outDir := filepath.Dir(srcPath)
-	if !adv.OutputToSrc && strings.TrimSpace(adv.OutputFolder) != "" {
-		outDir = strings.TrimSpace(adv.OutputFolder)
+	if !pathExists(p) {
+		return p, false
 	}
-	return filepath.Join(outDir, stem+".epub")
+	dir := filepath.Dir(p)
+	base := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+	for i := 1; i < 1000; i++ {
+		cand := filepath.Join(dir, fmt.Sprintf("%s (%d).epub", base, i))
+		if !pathExists(cand) {
+			return cand, true
+		}
+	}
+	// 极端情况（同名文件上千个）：退回原路径，由转换器的 tmp+rename 覆盖。
+	return p, false
+}
+
+// pathExists 判断路径是否已被占用（文件或目录都算占用）。
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

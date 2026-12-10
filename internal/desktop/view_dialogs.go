@@ -100,7 +100,7 @@ func (a *AppUI) applyInsertChapter(lineNo int, title string) {
 	a.WS.Chapters = updated
 	a.WS.Unlock()
 	if newID != 0 {
-		go a.WS.SelectChapter(newID)
+		a.WS.safeGoDetached(func() { a.WS.SelectChapter(newID) })
 	}
 	a.WS.SetToast(fmt.Sprintf("已在第 %d 行插入新章节", lineNo), false)
 }
@@ -108,11 +108,13 @@ func (a *AppUI) applyInsertChapter(lineNo int, title string) {
 func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 	a.WS.Lock()
 	open := a.WS.ShowSplitRuleDialog
+	// split 是本弹窗内所有分章字段的唯一写回源：输入框回调只改 split，
+	// 最后统一写回 Cfg.Split，避免用旧拷贝整体覆盖刚编辑的附加正则。
 	split := a.WS.Cfg.Split
 	presets := a.WS.Cfg.Presets
 	addRegText := a.WS.AdditionalRegText
 	hasBook := a.WS.Book != nil
-	busy := a.WS.Busy
+	busy := a.WS.Task.Busy()
 	a.WS.Unlock()
 
 	if !open {
@@ -165,6 +167,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 							numOpts := []components.NativeSelectOption[int]{
 								{Value: 0, Label: "阿拉伯/中文数字混合"},
 								{Value: 1, Label: "仅中文数字"},
+								{Value: 2, Label: "仅阿拉伯数字"},
 							}
 							fieldRow(c, "序号类型", func() {
 								sel := components.NativeSelect(c, &split.SimpleRegP2, numOpts)
@@ -222,8 +225,9 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 							if addBox.Changed() {
 								a.WS.Lock()
 								a.WS.AdditionalRegText = addRegText
-								a.WS.Cfg.Split.AdditionalReg = parseLines(addRegText)
 								a.WS.Unlock()
+								split.AdditionalReg = parseLines(addRegText)
+								dirty = true
 							}
 						})
 

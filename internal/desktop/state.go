@@ -11,22 +11,30 @@ import (
 
 // BatchProgress 描述批量转换实时状态快照。
 type BatchProgress struct {
-	Running   bool
-	Done      int
-	Total     int
-	Succeeded int
-	Skipped   int
-	Failed    int
-	OutputDir string
-	Items     []BatchItemResult
-	LastError string
-	Duration  int64
+	Running      bool
+	Done         int
+	Total        int
+	Succeeded    int
+	Skipped      int
+	Failed       int
+	Canceled     int  // 因取消而未完成的文件数（不计入失败）
+	CanceledFlag bool // 本轮批量是否发生过取消，供 UI 区分"已取消"与"完成"
+	OutputDir    string
+	Items        []BatchItemResult
+	LastError    string
+	Duration     int64
 }
 
 // Workspace 管理整个 Native UI 桌面工作台的可变状态与异步后台任务。
 type Workspace struct {
 	Service *Service
 	mu      sync.Mutex
+
+	// wg 跟踪单本加载 / 单本转换 / 批量转换三类任务，
+	// Close 时等待它们真正退出，避免退出瞬间残留 .easypub-*.tmp。
+	wg sync.WaitGroup
+	// closing 在 Close 开始时置位，之后不再接受新任务（避免 Add 落在 Wait 之后）。
+	closing bool
 
 	onChange func()
 
@@ -51,15 +59,15 @@ type Workspace struct {
 	EditingChapID      int
 	EditingChapTitle   string
 
-	// 异步任务状态
-	Busy            bool
-	BusyMessage     string
-	LastConvert     *ConvertResponse
-	StatusMessage   string
-	StatusIsError   bool
-	ToastMessage    string
-	ToastIsError    bool
-	ToastSeq        int
+	// 异步任务状态：Task 是唯一的互斥依据，BusyMessage 仅用于 UI 展示
+	Task          TaskState
+	BusyMessage   string
+	LastConvert   *ConvertResponse
+	StatusMessage string
+	StatusIsError bool
+	ToastMessage  string
+	ToastIsError  bool
+	ToastSeq      int
 
 	// 弹窗状态：插入章节 / 分章规则
 	ShowInsertDialog    bool
@@ -121,9 +129,70 @@ func (w *Workspace) SetToast(msg string, isErr bool) {
 	w.notify()
 }
 
-// Close 取消进行中的后台转换任务，保证优雅退出。
+// safeGoDetached 在独立 goroutine 中执行 fn，只做 panic 兜底，不计入 WaitGroup。
+// 系统模态对话框（文件/目录选择）可能长时间停留，计入的话会卡住退出流程。
+func (w *Workspace) safeGoDetached(fn func()) {
+	go w.runGuarded(fn, false)
+}
+
+// startTaskLocked 在已持锁的前提下登记并启动一个受管任务 goroutine。
+// 先 Add 再起 goroutine，保证 Close 里的 wg.Wait 不会漏掉刚启动的任务。
+func (w *Workspace) startTaskLocked(fn func()) {
+	w.wg.Add(1)
+	go w.runGuarded(fn, true)
+}
+
+// runGuarded 统一 recover，把后台任务的 panic 转成 UI 错误提示。
+func (w *Workspace) runGuarded(fn func(), tracked bool) {
+	if tracked {
+		defer w.wg.Done()
+	}
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		// panic 可能发生在持有 w.mu 的临界区内，用 TryLock 避免在 recover
+		// 路径上把自己锁死；拿不到锁说明锁已泄漏，只能放弃提示。
+		if w.mu.TryLock() {
+			if tracked {
+				// 任务已异常结束，必须把互斥状态复位，否则工作台会永久卡在"忙碌"。
+				w.Task = TaskIdle
+				w.BusyMessage = ""
+				w.Batch.Running = false
+				w.batchCancel = nil
+				w.convertCancel = nil
+			}
+			w.ToastMessage = fmt.Sprintf("后台任务异常: %v", r)
+			w.ToastIsError = true
+			w.ToastSeq++
+			w.StatusMessage = w.ToastMessage
+			w.StatusIsError = true
+			w.mu.Unlock()
+		}
+		w.notify()
+	}()
+	fn()
+}
+
+// beginTask 在已持锁的前提下尝试占用任务状态；已有任务在跑或正在退出时返回 false。
+func (w *Workspace) beginTask(target TaskState) bool {
+	if w.closing || w.Task != TaskIdle {
+		return false
+	}
+	w.Task = target
+	return true
+}
+
+// busyToast 返回"已有任务在运行"的提示文案（需已持锁）。
+func (w *Workspace) busyToast() string {
+	return "已有任务在运行（" + w.Task.Label() + "），请等待完成或先取消"
+}
+
+// Close 取消进行中的后台转换任务并等待它们退出，保证优雅退出。
 func (w *Workspace) Close() {
 	w.mu.Lock()
+	w.closing = true
 	if w.batchCancel != nil {
 		w.batchCancel()
 		w.batchCancel = nil
@@ -133,6 +202,9 @@ func (w *Workspace) Close() {
 		w.convertCancel = nil
 	}
 	w.mu.Unlock()
+
+	// 等任务真正收尾：转换器用 tmp+rename 落盘，提前退出会留下 .easypub-*.tmp。
+	w.wg.Wait()
 }
 
 // ImportPath 智能导入路径：目录进入批量模式，文件加载并自动识别章节。
@@ -164,21 +236,24 @@ func (w *Workspace) ImportPath(path string) {
 // LoadBookAsync 异步加载 TXT 并自动分章。
 func (w *Workspace) LoadBookAsync(path string) {
 	w.mu.Lock()
-	if w.Busy {
+	if !w.beginTask(TaskLoading) {
+		if w.closing {
+			w.mu.Unlock()
+			return
+		}
+		msg := w.busyToast()
 		w.mu.Unlock()
+		w.SetToast(msg, true)
 		return
 	}
-	w.Busy = true
 	w.BusyMessage = "正在解析文本与识别章节..."
 	splitCfg := w.Cfg.Split
-	w.mu.Unlock()
-	w.notify()
 
-	go func() {
+	w.startTaskLocked(func() {
 		book, err := w.Service.LoadTxtFile(path)
 		if err != nil {
 			w.mu.Lock()
-			w.Busy = false
+			w.Task = TaskIdle
 			w.BusyMessage = ""
 			w.StatusMessage = err.Error()
 			w.StatusIsError = true
@@ -198,14 +273,25 @@ func (w *Workspace) LoadBookAsync(path string) {
 		}
 
 		w.mu.Lock()
-		w.Busy = false
+		w.Task = TaskIdle
 		w.BusyMessage = ""
 		w.Book = book
 		w.Title = book.InferredTitle
 		w.OutputPath = ""
 		w.LastConvert = nil
+		// 换书必须清干净上一本的编辑态，否则旧封面/旧作者/旧筛选会带到新书上。
+		w.Cover = nil
+		w.Author = ""
+		w.EditingChapID = 0
+		w.EditingChapTitle = ""
+		w.ChapterSearch = ""
+		w.OnlyShortChapters = false
 		if w.ActivePage == "batch" || w.ActivePage == "settings" {
 			w.ActivePage = "overview"
+		}
+		lossyHint := ""
+		if book.LossyDecode {
+			lossyHint = "，编码有损：部分字节已被替换"
 		}
 		if derr != nil {
 			w.Chapters = nil
@@ -220,32 +306,35 @@ func (w *Workspace) LoadBookAsync(path string) {
 			w.Chapters = chapters
 			w.SelectedChapID = selectedID
 			w.Preview = preview
-			w.StatusMessage = fmt.Sprintf("已加载 %s（%s，共 %d 章）", book.FileName, book.Encoding, len(chapters))
-			w.StatusIsError = false
+			w.StatusMessage = fmt.Sprintf("已加载 %s（%s，共 %d 章%s）", book.FileName, book.Encoding, len(chapters), lossyHint)
+			w.StatusIsError = book.LossyDecode
 			w.ToastMessage = w.StatusMessage
-			w.ToastIsError = false
+			w.ToastIsError = book.LossyDecode
 			w.ToastSeq++
 		}
 		w.mu.Unlock()
 		w.notify()
-	}()
+	})
+	w.mu.Unlock()
+	w.notify()
 }
 
 // RedetectChaptersAsync 按当前分章参数重新识别章节。
 func (w *Workspace) RedetectChaptersAsync() {
 	w.mu.Lock()
-	if w.Book == nil || w.Busy {
+	if w.Book == nil || w.Task != TaskIdle {
+		w.mu.Unlock()
+		return
+	}
+	if !w.beginTask(TaskLoading) {
 		w.mu.Unlock()
 		return
 	}
 	w.Cfg.Split.AdditionalReg = parseLines(w.AdditionalRegText)
 	splitCfg := w.Cfg.Split
-	w.Busy = true
 	w.BusyMessage = "正在重新识别章节..."
-	w.mu.Unlock()
-	w.notify()
 
-	go func() {
+	w.startTaskLocked(func() {
 		chapters, err := w.Service.DetectChapters(splitCfg)
 		var preview *ChapterPreview
 		selectedID := 0
@@ -254,7 +343,7 @@ func (w *Workspace) RedetectChaptersAsync() {
 			preview, _ = w.Service.GetChapterPreview(chapters[0], splitCfg)
 		}
 		w.mu.Lock()
-		w.Busy = false
+		w.Task = TaskIdle
 		w.BusyMessage = ""
 		if err != nil {
 			w.StatusMessage = "重新识别失败: " + err.Error()
@@ -275,7 +364,9 @@ func (w *Workspace) RedetectChaptersAsync() {
 		}
 		w.mu.Unlock()
 		w.notify()
-	}()
+	})
+	w.mu.Unlock()
+	w.notify()
 }
 
 // SelectChapter 选中章节并刷新预览（调用方未持锁）。
@@ -309,4 +400,55 @@ func (w *Workspace) SelectChapter(chapID int) {
 	}
 	w.mu.Unlock()
 	w.notify()
+}
+
+// 以下为设置页的字段级 setter。
+//
+// 设置页原先拷贝整份 AdvancedConfig 后整体写回，会把侧边栏图钉刚改的
+// AlwaysOnTop 用旧值还原。改为每个控件只写自己那一个字段，写回前在锁内
+// 重读当前配置，互不覆盖。
+
+// SetOutputToSrc 设置"默认输出到源 TXT 所在目录"。
+func (w *Workspace) SetOutputToSrc(v bool) {
+	w.mu.Lock()
+	w.Cfg.Advanced.OutputToSrc = v
+	w.mu.Unlock()
+}
+
+// SetOutputFolder 设置默认输出目录。
+func (w *Workspace) SetOutputFolder(dir string) {
+	w.mu.Lock()
+	w.Cfg.Advanced.OutputFolder = strings.TrimSpace(dir)
+	w.mu.Unlock()
+}
+
+// SetEnableMobi 设置是否同时生成 MOBI。
+func (w *Workspace) SetEnableMobi(v bool) {
+	w.mu.Lock()
+	w.Cfg.Advanced.EnableMobi = v
+	w.mu.Unlock()
+}
+
+// SetKindleGenCompress 设置 MOBI 压缩级别（0=不压缩 / 1=PalmDOC / 2=HUFF-CDIC）。
+func (w *Workspace) SetKindleGenCompress(v int) {
+	w.mu.Lock()
+	w.Cfg.Advanced.KindleGenCompress = v
+	w.mu.Unlock()
+}
+
+// SetAlwaysOnTop 设置窗口置顶，供设置页开关与侧边栏图钉共用。
+func (w *Workspace) SetAlwaysOnTop(v bool) {
+	w.mu.Lock()
+	w.Cfg.Advanced.AlwaysOnTop = v
+	w.mu.Unlock()
+}
+
+// SetShortChapThreshold 设置短章筛选的字数阈值。
+func (w *Workspace) SetShortChapThreshold(v int) {
+	if v < 50 {
+		v = 50
+	}
+	w.mu.Lock()
+	w.ShortChapThreshold = v
+	w.mu.Unlock()
 }

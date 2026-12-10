@@ -108,7 +108,8 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 			a.chapterListState.Label = func(i int) string { return displayChapterTitle(filtered[i]) }
 			a.chapterListState.OnChange = func() {
 				if a.selectedChapIdx >= 0 && a.selectedChapIdx < len(filtered) {
-					go a.WS.SelectChapter(filtered[a.selectedChapIdx].ID)
+					id := filtered[a.selectedChapIdx].ID
+					a.WS.safeGoDetached(func() { a.WS.SelectChapter(id) })
 				}
 			}
 
