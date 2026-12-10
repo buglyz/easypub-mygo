@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/buglyz/easypub-mygo/internal/batch"
@@ -37,6 +38,10 @@ func main() {
 		switch os.Args[1] {
 		case "serve":
 			if err := serveCmd(os.Args[2:]); err != nil {
+				// -h 是正常请求帮助，不该当成错误打印。
+				if errors.Is(err, flag.ErrHelp) {
+					os.Exit(0)
+				}
 				log.Printf("easypub serve: %v", err)
 				os.Exit(2)
 			}
@@ -79,6 +84,7 @@ func serveCmd(args []string) error {
 	addr := fs.String("addr", "127.0.0.1:8080", "监听地址(默认仅本机; 局域网请显式 0.0.0.0:8080,无鉴权)")
 	workdir := fs.String("dir", "", "工作目录(用于查找 config.xml/ereaders.xml,默认当前目录)")
 	token := fs.String("token", os.Getenv("EASYPUB_TOKEN"), "访问令牌(留空不启用鉴权; 也支持环境变量 EASYPUB_TOKEN)")
+	allowedHosts := fs.String("allowed-hosts", os.Getenv("EASYPUB_ALLOWED_HOSTS"), "允许的 Host 白名单(逗号分隔,用于域名/反代访问; 也支持环境变量 EASYPUB_ALLOWED_HOSTS)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "easypub serve - 启动 WebUI")
 		fmt.Fprintln(os.Stderr, "")
@@ -95,7 +101,15 @@ func serveCmd(args []string) error {
 			dir = cwd
 		}
 	}
-	srv, err := webui.New(webui.Config{Addr: *addr, WorkDir: dir, Version: version, Token: *token})
+	var hosts []string
+	for _, h := range strings.Split(*allowedHosts, ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			hosts = append(hosts, h)
+		}
+	}
+	srv, err := webui.New(webui.Config{
+		Addr: *addr, WorkDir: dir, Version: version, Token: *token, AllowedHosts: hosts,
+	})
 	if err != nil {
 		return err
 	}
@@ -111,7 +125,9 @@ func run() error {
 		configP     = flag.String("config", "", "config.xml 路径(可选,默认使用内建默认配置)")
 		ereaders    = flag.String("ereaders", "", "ereaders.xml 路径(默认随 config 目录)")
 		fontIdx     = flag.Int("font", -1, "ereaders.xml 中阅读器字体方案索引(从 0 开始,-1=用第一个)")
-		enableMobi  = flag.Bool("mobi", false, "同时输出 MOBI(调用本机 kindlegen)")
+		enableMobi  = flag.Bool("mobi", false, "同时输出 MOBI(内置纯 Go 引擎,无需 kindlegen)")
+		mobiComp    = flag.Int("mobi-compress", -1, "MOBI 压缩级别 0=不压缩 1=PalmDOC 2=HUFF/CDIC(默认取 config.xml,未配置时 1)")
+		encoding    = flag.String("encoding", "", "强制指定输入编码(UTF-8/UTF-16LE/UTF-16BE/GBK/GB18030/Big5; 默认自动探测)")
 		skipExist   = flag.Bool("skip-existing", false, "批量模式:目标 EPUB 已存在时跳过该文件(幂等)")
 		jobs        = flag.Int("j", 1, "批量模式:并发转换数(0=按 CPU 核数,默认 1)")
 		quiet       = flag.Bool("quiet", false, "静默模式:不打印进度")
@@ -140,20 +156,24 @@ func run() error {
 		return runBatch(batchOptions{
 			Input: *input, Output: *output, Title: *title, Author: *author,
 			ConfigPath: *configP, EReadersPath: *ereaders, FontIndex: *fontIdx,
-			EnableMobi: *enableMobi, SkipExisting: *skipExist, Quiet: *quiet, Jobs: workers,
+			EnableMobi: *enableMobi, Encoding: *encoding, SkipExisting: *skipExist, Quiet: *quiet, Jobs: workers,
+			MobiCompress: *mobiComp, MobiCompressSet: *mobiComp >= 0,
 		})
 	}
 
 	res, err := converter.Convert(converter.Options{
-		Input:        *input,
-		Output:       *output,
-		Title:        *title,
-		Author:       *author,
-		ConfigPath:   *configP,
-		EReadersPath: *ereaders,
-		FontIndex:    *fontIdx,
-		EnableMobi:   *enableMobi,
-		Quiet:        *quiet,
+		Input:                *input,
+		Output:               *output,
+		Title:                *title,
+		Author:               *author,
+		ConfigPath:           *configP,
+		EReadersPath:         *ereaders,
+		FontIndex:            *fontIdx,
+		EnableMobi:           *enableMobi,
+		Encoding:             *encoding,
+		Quiet:                *quiet,
+		KindleGenCompress:    maxInt(*mobiComp, 0),
+		KindleGenCompressSet: *mobiComp >= 0,
 	})
 	if err != nil {
 		return err
@@ -163,42 +183,51 @@ func run() error {
 		if res.MobiPath != "" {
 			log.Printf("已生成 MOBI: %s", res.MobiPath)
 		}
+		if res.Warning != "" {
+			log.Printf("警告: %s", res.Warning)
+		}
 	}
 	return nil
 }
 
 // batchOptions 是 runBatch 的参数聚合。
 type batchOptions struct {
-	Input, Output string
-	Title, Author string
-	ConfigPath    string
-	EReadersPath  string
-	FontIndex     int
-	EnableMobi    bool
-	SkipExisting  bool
-	Quiet         bool
-	Jobs          int
+	Input, Output   string
+	Title, Author   string
+	ConfigPath      string
+	EReadersPath    string
+	FontIndex       int
+	EnableMobi      bool
+	Encoding        string
+	MobiCompress    int
+	MobiCompressSet bool
+	SkipExisting    bool
+	Quiet           bool
+	Jobs            int
 }
 
 // runBatch 将目录内全部 TXT 转换为 EPUB。
 func runBatch(o batchOptions) error {
 	results, err := batch.Run(batch.Options{
-		InputDir:     o.Input,
-		OutputDir:    o.Output,
-		Title:        o.Title,
-		Author:       o.Author,
-		ConfigPath:   o.ConfigPath,
-		EReadersPath: o.EReadersPath,
-		FontIndex:    o.FontIndex,
-		EnableMobi:   o.EnableMobi,
-		Quiet:        o.Quiet,
-		SkipExisting: o.SkipExisting,
-		Jobs:         o.Jobs,
+		InputDir:             o.Input,
+		OutputDir:            o.Output,
+		Title:                o.Title,
+		Author:               o.Author,
+		ConfigPath:           o.ConfigPath,
+		EReadersPath:         o.EReadersPath,
+		FontIndex:            o.FontIndex,
+		EnableMobi:           o.EnableMobi,
+		Encoding:             o.Encoding,
+		KindleGenCompress:    maxInt(o.MobiCompress, 0),
+		KindleGenCompressSet: o.MobiCompressSet,
+		Quiet:                o.Quiet,
+		SkipExisting:         o.SkipExisting,
+		Jobs:                 o.Jobs,
 	})
 	if err != nil {
 		return err
 	}
-	ok, failed, skipped := 0, 0, 0
+	ok, failed, skipped, canceled := 0, 0, 0, 0
 	for _, r := range results {
 		switch {
 		case r.Err == nil:
@@ -211,6 +240,11 @@ func runBatch(o batchOptions) error {
 			if !o.Quiet {
 				log.Printf("SKIP %s (%v)", filepath.Base(r.Input), r.Err)
 			}
+		case errors.Is(r.Err, batch.ErrCanceled):
+			canceled++
+			if !o.Quiet {
+				log.Printf("CANCEL %s", filepath.Base(r.Input))
+			}
 		default:
 			failed++
 			if !o.Quiet {
@@ -218,7 +252,10 @@ func runBatch(o batchOptions) error {
 			}
 		}
 	}
-	log.Printf("批量完成: 成功 %d / 失败 %d / 跳过 %d / 共 %d", ok, failed, skipped, len(results))
+	log.Printf("批量完成: 成功 %d / 失败 %d / 跳过 %d / 取消 %d / 共 %d", ok, failed, skipped, canceled, len(results))
+	if canceled > 0 {
+		return fmt.Errorf("批量转换被取消(%d 个文件未完成)", canceled)
+	}
 	if failed > 0 {
 		return fmt.Errorf("%d 个文件转换失败", failed)
 	}
@@ -244,4 +281,12 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "  easypub -i /data/books -o /data/epub --skip-existing")
 	fmt.Fprintln(os.Stderr, "  easypub -i book.txt --config config.xml --mobi")
 	fmt.Fprintln(os.Stderr, "  easypub serve -addr 0.0.0.0:8080 -dir /data -token mysecret")
+}
+
+// maxInt 返回 a 与 b 中较大者（用于把 -1 这类"未设置"哨兵值归零）。
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

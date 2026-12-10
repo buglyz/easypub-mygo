@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
 )
 
 func newTestServer(t *testing.T) *Server {
@@ -730,4 +731,96 @@ func mustNewRequest(t *testing.T, method, url string) *http.Request {
 		t.Fatalf("NewRequest(%s %s): %v", method, url, err)
 	}
 	return req
+}
+
+// TestHostCheck_RejectsForeignHost 验证 DNS rebinding 防线：域名 Host 一律拒绝，
+// IP 字面量与 localhost 放行。
+func TestHostCheck_RejectsForeignHost(t *testing.T) {
+	s := newTestServer(t)
+	h := s.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "evil.example.com"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("域名 Host 应被拒绝, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	for _, host := range []string{"127.0.0.1:8080", "localhost:8080", "[::1]:8080", "192.168.1.10:8080"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("Host %q 应放行, got %d", host, rec.Code)
+		}
+	}
+}
+
+// TestHostCheck_AllowedHostsFromConfig 验证反代域名需显式加入白名单。
+func TestHostCheck_AllowedHostsFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(Config{
+		Addr:         "0.0.0.0:8080",
+		WorkDir:      dir,
+		AllowedHosts: []string{"books.example.com"},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h := s.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "books.example.com"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("白名单域名应放行, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "other.example.com"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("非白名单域名应拒绝, got %d", rec.Code)
+	}
+}
+
+// TestForcedEncoding_OverridesDetection 验证"文本编码"下拉的手动兜底：
+// Big5 内容显式指定 Big5 时，返回的编码必须是 Big5 且章节能正常识别。
+func TestForcedEncoding_OverridesDetection(t *testing.T) {
+	s := newTestServer(t)
+	big5Bytes, err := traditionalchinese.Big5.NewEncoder().Bytes([]byte("第一章 開始\n　　繁體正文。\n"))
+	if err != nil {
+		t.Fatalf("Big5 encode: %v", err)
+	}
+	body, ct := buildMultipart(t, map[string]string{
+		"splitMode": "0", "autoMark": "true", "removeBlank": "true", "encoding": "Big5",
+	}, "file", "big5.txt", string(big5Bytes))
+	req := httptest.NewRequest(http.MethodPost, "/api/detect", body)
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	s.handleDetect(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detect status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Encoding string   `json:"encoding"`
+		Count    int      `json:"count"`
+		Titles   []string `json:"titles"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Encoding != "Big5" {
+		t.Errorf("encoding=%q, 期望 Big5", resp.Encoding)
+	}
+	if resp.Count == 0 {
+		t.Errorf("应识别出章节, got count=0")
+	}
+	if len(resp.Titles) > 0 && !strings.Contains(resp.Titles[0], "第一章") {
+		t.Errorf("标题解码错误: %q", resp.Titles[0])
+	}
 }

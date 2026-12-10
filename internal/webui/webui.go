@@ -31,8 +31,10 @@ import (
 //go:embed static/*
 var staticFS embed.FS
 
-// maxUploadBytes 是上传文件的硬上限(64MB)。
-const maxUploadBytes = 64 << 20
+// maxUploadBytes 是上传文件的硬上限(32MB)。
+// 文本小说极少超过 10MB，而解析时峰值内存约为文件大小的 3 倍(原始字节 + UTF-8 字符串 +
+// 行切片)，上限压低能显著降低并发时的内存占用。
+const maxUploadBytes = 32 << 20
 
 // maxConcurrentConverts 限制同时进行的转换数，避免 kindlegen/大文件 OOM。
 const maxConcurrentConverts = 2
@@ -59,6 +61,10 @@ type Config struct {
 	// Token 访问令牌；非空时所有业务端点(除 /healthz)要求 X-Auth-Token 头、
 	// Authorization: Bearer <token> 或 ?token= 查询参数。用于公网/局域网部署鉴权。
 	Token string
+	// AllowedHosts 额外的允许 Host 列表(如反向代理后的域名)。
+	// 除本字段外，监听地址的 host、localhost、127.0.0.1、::1 与任何 IP 字面量始终放行。
+	// 也支持环境变量 EASYPUB_ALLOWED_HOSTS(逗号分隔)。
+	AllowedHosts []string
 }
 
 // Server 是 WebUI 服务。
@@ -66,6 +72,8 @@ type Server struct {
 	cfg     Config
 	outputs string        // 输出/临时目录,保存生成的 epub 供下载
 	sem     chan struct{} // 转换并发闸
+	// allowedHosts 是 Host 头白名单，用于阻断 DNS rebinding。
+	allowedHosts map[string]bool
 }
 
 // New 构造 Server。静默创建输出目录。
@@ -83,11 +91,43 @@ func New(cfg Config) (*Server, error) {
 	if err := os.MkdirAll(outputs, 0o755); err != nil {
 		return nil, fmt.Errorf("创建输出目录失败: %w", err)
 	}
-	return &Server{
+	s := &Server{
 		cfg:     cfg,
 		outputs: outputs,
 		sem:     make(chan struct{}, maxConcurrentConverts),
-	}, nil
+	}
+	s.allowedHosts = buildAllowedHosts(cfg)
+	return s, nil
+}
+
+// buildAllowedHosts 汇总 Host 白名单：监听地址的 host + 本机别名 + 显式配置 + 环境变量。
+func buildAllowedHosts(cfg Config) map[string]bool {
+	out := map[string]bool{
+		"localhost": true,
+		"127.0.0.1": true,
+		"::1":       true,
+	}
+	add := func(raw string) {
+		h := strings.ToLower(strings.TrimSpace(raw))
+		if h == "" {
+			return
+		}
+		if host, _, err := net.SplitHostPort(h); err == nil {
+			h = host
+		}
+		h = strings.Trim(h, "[]")
+		if h != "" {
+			out[h] = true
+		}
+	}
+	add(cfg.Addr)
+	for _, h := range cfg.AllowedHosts {
+		add(h)
+	}
+	for _, h := range strings.Split(os.Getenv("EASYPUB_ALLOWED_HOSTS"), ",") {
+		add(h)
+	}
+	return out
 }
 
 // Handler 构建包含完整路由与中间件链的 HTTP Handler，供 Run 与单元测试共用。
@@ -96,11 +136,11 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	public := func(h http.HandlerFunc) http.HandlerFunc {
-		return s.withRequestLog(s.withSecurityHeaders(h))
+		return s.withHostCheck(s.withRequestLog(s.withSecurityHeaders(h)))
 	}
-	// 中间件顺序：请求日志 → 安全头 → 令牌鉴权 → 业务 handler。
+	// 中间件顺序：Host 校验 → 请求日志 → 安全头 → 令牌鉴权 → 业务 handler。
 	protected := func(h http.HandlerFunc) http.HandlerFunc {
-		return s.withRequestLog(s.withSecurityHeaders(s.withAuth(h)))
+		return s.withHostCheck(s.withRequestLog(s.withSecurityHeaders(s.withAuth(h))))
 	}
 	mux.HandleFunc("/", public(s.handleIndex))
 	mux.HandleFunc("/api/auth", protected(s.handleAuthCheck))
@@ -220,6 +260,28 @@ func (s *Server) withSecurityHeaders(next http.HandlerFunc) http.HandlerFunc {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
 		next(w, r)
+	}
+}
+
+// withHostCheck 拒绝 Host 头不在白名单内的请求。
+//
+// 本服务默认无令牌且绑定 127.0.0.1，攻击者页面只要把自己的域名解析到 127.0.0.1
+// (DNS rebinding)，同源 fetch 就不受 CORS 约束，可以读写本机接口。校验 Host 是
+// 唯一有效的防线。任何 IP 字面量始终放行——rebinding 利用的是域名，不是 IP。
+func (s *Server) withHostCheck(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.ToLower(strings.Trim(host, "[]"))
+		if host == "" || s.allowedHosts[host] || net.ParseIP(host) != nil {
+			next(w, r)
+			return
+		}
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "Host 不在允许列表内(防 DNS rebinding)。如需通过域名访问，请设置 EASYPUB_ALLOWED_HOSTS=你的域名",
+		})
 	}
 }
 
@@ -355,6 +417,8 @@ type detectReq struct {
 	RemoveBlank bool   `json:"removeBlank"`
 	AddSpace    bool   `json:"addSpace"`
 	AddSpaceCnt int    `json:"addSpaceCount"`
+	// Encoding 用户强制指定的输入编码(空=自动探测)，已在 parseUpload 里做过白名单校验。
+	Encoding string `json:"encoding"`
 }
 
 // handleAuthCheck 供前端启动时探测令牌是否有效；鉴权逻辑由 withAuth 中间件统一执行。
@@ -432,7 +496,7 @@ func (s *Server) handleDetect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	req, text, encoding, err := parseUpload(r)
+	req, text, encoding, lossy, err := parseUpload(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": safeErr(err)})
 		return
@@ -441,6 +505,9 @@ func (s *Server) handleDetect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": safeErr(err)})
 		return
+	}
+	if lossy {
+		res["lossy"] = true
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -462,18 +529,19 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// 先读完并解码请求体，再抢并发闸：否则两个慢速上传就能占满全部槽位，
+	// 把后续所有请求堵成 429。
+	req, text, encoding, fileName, lossy, err := parseUploadWithName(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": safeErr(err)})
+		return
+	}
 	// 并发闸：满了直接 429。
 	select {
 	case s.sem <- struct{}{}:
 		defer func() { <-s.sem }()
 	default:
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "服务器忙，请稍后重试"})
-		return
-	}
-
-	req, text, encoding, fileName, err := parseUploadWithName(r)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": safeErr(err)})
 		return
 	}
 	marginRaw := strings.TrimSpace(r.FormValue("marginTop"))
@@ -504,6 +572,9 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		ConfigPath:   cfgPath,
 		EnableMobi:   creq.EnableMobi,
 		TXTOverrides: &txtOpt,
+		// WebUI 提交的是完整表单(含显式关闭的 AutoMark 等)，必须全量覆盖，
+		// 否则用户关掉"自动识别"会被 config.xml 里的开关重新打开。
+		TXTOverrideAll: true,
 		CSSOverrides: &converter.CSSOverrides{
 			LineHeight:   creq.LineHeight,
 			FontSize:     creq.FontSize,
@@ -545,6 +616,8 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) {
 		"mobiDownload": mobiDownload,
 		"chapters":     res.ChapterCount,
 		"encoding":     res.Encoding,
+		"lossy":        lossy || res.LossyDecode,
+		"warning":      res.Warning,
 	})
 }
 
@@ -715,12 +788,10 @@ func truncateRunes(s string, max int) string {
 	return s
 }
 
+// clampInt 把 v 钳到 [min,max]；v==0 且该参数有非零默认值时视为"表单未填"，返回 def。
 func clampInt(v, min, max, def int) int {
-	if v == 0 && def != 0 {
-		// 表单缺省时 atoi 得 0；对 lineHeight/fontSize 用默认。
-		if min > 0 && v < min {
-			return def
-		}
+	if v == 0 && def != 0 && min > 0 {
+		return def
 	}
 	if v < min {
 		return min

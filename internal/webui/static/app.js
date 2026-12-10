@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  var MAX_FILE_SIZE = 64 * 1024 * 1024;
+  var MAX_FILE_SIZE = 32 * 1024 * 1024;
   var PREVIEW_LIMIT = 80;
 
   var fileInput = document.getElementById("file");
@@ -18,6 +18,7 @@
   var fullReg = document.getElementById("fullReg");
   var splitCountField = document.getElementById("splitCountField");
   var splitCount = document.getElementById("splitCount");
+  var encodingSelect = document.getElementById("encoding");
   var addSpace = document.getElementById("addSpace");
   var addSpaceCountField = document.getElementById("addSpaceCountField");
   var addSpaceCount = document.getElementById("addSpaceCount");
@@ -184,7 +185,7 @@
       return;
     }
     if (file.size > MAX_FILE_SIZE) {
-      setError("文件超过 64 MB 限制，请先拆分文本。");
+      setError("文件超过 32 MB 限制，请先拆分文本。");
       return;
     }
 
@@ -224,6 +225,7 @@
     chapterMode.disabled = value;
     fullReg.disabled = value || chapterMode.value !== "custom";
     splitCount.disabled = value;
+    encodingSelect.disabled = value;
     addSpace.disabled = value;
     addSpaceCount.disabled = value;
     removeBlank.disabled = value;
@@ -262,6 +264,7 @@
     form.append("removeBlank", removeBlank.checked ? "true" : "false");
     form.append("addSpace", addSpace.checked ? "true" : "false");
     form.append("addSpaceCount", addSpace.checked ? String(addSpaceCount.value || "1") : "0");
+    form.append("encoding", encodingSelect.value);
     form.append("lineHeight", document.getElementById("lineHeight").value);
     form.append("fontSize", document.getElementById("fontSize").value);
     form.append("marginTop", document.getElementById("marginTop").value);
@@ -301,6 +304,15 @@
     header.appendChild(title);
     header.appendChild(meta);
     preview.appendChild(header);
+
+    if (data.lossy) {
+      var warn = document.createElement("div");
+      warn.className = "preview-message";
+      warn.textContent =
+        "编码识别为 " + (data.encoding || "-") +
+        "，但存在无法解码的字节，已用替换符代替。可在「文本编码」里手动指定后重新识别。";
+      preview.appendChild(warn);
+    }
 
     var list = document.createElement("ol");
     list.className = "chapter-list";
@@ -363,6 +375,12 @@
       (data.chapters || 0) + " 章 · 编码 " + (data.encoding || "-") +
       (data.epubName ? " · " + data.epubName : "");
     resultActions.textContent = "";
+    if (data.warning) {
+      var note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = data.warning;
+      resultActions.appendChild(note);
+    }
     if (data.download) {
       resultActions.appendChild(
         createDownloadLink(epubLabel, data.download, false, data.epubName || "")
@@ -513,6 +531,7 @@
     document.getElementById("title").value = "";
     document.getElementById("author").value = "";
     chapterMode.value = "auto";
+    encodingSelect.value = "";
     fullReg.value = "";
     splitCount.value = "10000";
     removeBlank.checked = true;

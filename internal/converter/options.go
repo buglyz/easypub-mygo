@@ -34,17 +34,38 @@ func buildTxtOptions(cfg *config.Root) txt.Options {
 	}
 }
 
-func mergeTxtOptions(base, override txt.Options) txt.Options {
+// mergeTxtOptions 把调用方的覆盖项合并进配置得到的基准值。
+//
+// all=false（默认）走"逐字段判空"语义：只有非零/非空字段覆盖基准，未填字段保留
+// 配置文件里的值。all=true 走"全量覆盖"语义：零值字段也生效，供 WebUI/桌面端这类
+// 传完整表单的调用方使用（否则用户显式关掉"自动识别/删空行"会被静默忽略）。
+//
+// 无论哪种模式，SimpleReg 三段式与 AdditionalReg 都按"非空才替换"处理：
+// 它们在表单里是可选项，空值表示"沿用配置"，而不是"清空"。
+func mergeTxtOptions(base, override txt.Options, all bool) txt.Options {
 	out := base
-	out.SplitMode = override.SplitMode
-	out.AutoMark = override.AutoMark
-	out.RemoveBlankLine = override.RemoveBlankLine
-	out.AddSpace = override.AddSpace
-	out.ForceEmptyChapter = override.ForceEmptyChapter
-	if override.SplitCount > 0 {
+	if all {
+		out = override
+	}
+	if all || override.SplitMode != 0 {
+		out.SplitMode = override.SplitMode
+	}
+	if all || override.AutoMark {
+		out.AutoMark = override.AutoMark
+	}
+	if all || override.RemoveBlankLine {
+		out.RemoveBlankLine = override.RemoveBlankLine
+	}
+	if all || override.AddSpace {
+		out.AddSpace = override.AddSpace
+	}
+	if all || override.ForceEmptyChapter {
+		out.ForceEmptyChapter = override.ForceEmptyChapter
+	}
+	if override.SplitCount > 0 || all {
 		out.SplitCount = override.SplitCount
 	}
-	if override.AddSpaceCount > 0 {
+	if override.AddSpaceCount > 0 || all {
 		out.AddSpaceCount = override.AddSpaceCount
 	}
 	if override.FullReg != "" {
@@ -104,9 +125,14 @@ func buildMobiOptions(cfg *config.Root) mobi.Options {
 	if cfg == nil {
 		return mobi.Options{Compress: 1}
 	}
-	return mobi.Options{
-		Compress: cfg.Advanced.KindleGenCompress,
+	c := cfg.Advanced.KindleGenCompress
+	// config.xml 里 0 既可能是"显式不压缩"也可能是"字段缺失"，两者无法区分。
+	// 按历史行为把 0 视为未设置(回落 -c1)，避免老配置升级后 MOBI 体积突然翻几倍；
+	// 显式的 -c0 由调用方通过 Options.KindleGenCompressSet 传入(桌面端下拉、CLI --mobi-compress)。
+	if c < 1 || c > 2 {
+		c = 1
 	}
+	return mobi.Options{Compress: c}
 }
 
 func resolveFontSrcs(cfg *config.Root, cfgDir, erPath string, fontIdx int) []string {

@@ -14,6 +14,7 @@ import (
 	"github.com/buglyz/easypub-mygo/internal/epub"
 	"github.com/buglyz/easypub-mygo/internal/mobi"
 	"github.com/buglyz/easypub-mygo/internal/txt"
+	"github.com/buglyz/easypub-mygo/internal/util"
 )
 
 // InputError 表示用户输入参数/正则/编码等问题导致的错误，
@@ -46,6 +47,11 @@ type Options struct {
 	Quiet bool
 	// TXTOverrides 可选的逐项覆盖(WebUI/桌面端传入)。为 nil 时全部读 config 或默认。
 	TXTOverrides *txt.Options
+	// TXTOverrideAll 控制 TXTOverrides 的合并语义：
+	//   false(默认) = 逐字段判空合并，只有非零/非空字段覆盖配置，未填字段保留 config 值；
+	//   true        = 全量覆盖，TXTOverrides 的零值字段也生效(WebUI/桌面端传完整表单时使用)。
+	// 之所以要显式开关，是因为 bool 字段无法区分"用户想关掉"与"没填"。
+	TXTOverrideAll bool
 	// CSSOverrides 可选的 CSS 排版覆盖(WebUI/桌面端传入)。
 	CSSOverrides *CSSOverrides
 	// BaseDir 独立于 Input 的配置查找基准目录(如 WebUI/桌面端的工作目录)。
@@ -58,6 +64,12 @@ type Options struct {
 	ChaptersOverride []txt.Chapter
 	// KindleGenCompress 可选覆盖 MOBI 压缩级别（0/1/2）。
 	KindleGenCompress int
+	// KindleGenCompressSet 为 true 时 KindleGenCompress 的 0 值也生效(即 -c0 不压缩)。
+	// 不设此标志时 0 表示"未指定"，回落到 config 的配置。
+	KindleGenCompressSet bool
+	// Encoding 强制指定输入 TXT 的编码(如 "GBK"/"Big5"/"UTF-16LE")；
+	// 为空时自动探测。用于探测失败或误判时的人工兜底。
+	Encoding string
 }
 
 // CSSOverrides 覆盖 CSS 排版参数(零值表示不使用该覆盖；MarginTop 为 0 时可配合 MarginTopSet=true 显式生效)。
@@ -77,6 +89,10 @@ type Result struct {
 	ChapterCount int
 	Encoding     string
 	OutputDir    string
+	// Warning 是"成功但有降级"的提示(如编码有损解码)，供 UI 展示，不影响退出码。
+	Warning string
+	// LossyDecode 表示输入文本存在无法解码的字节，已被替换符替代。
+	LossyDecode bool
 }
 
 // Convert 执行完整转换，返回产物信息。
@@ -96,11 +112,11 @@ func ConvertContext(ctx context.Context, opt Options) (*Result, error) {
 		outPath = strings.TrimSuffix(opt.Input, ext) + ".epub"
 	}
 
-	text, enc, err := txt.ReadFileEncoded(opt.Input)
+	text, enc, lossy, err := decodeInput(opt.Input, opt.Encoding)
 	if err != nil {
 		return nil, &InputError{Err: fmt.Errorf("读取 TXT 失败: %w", err)}
 	}
-	return convertContent(ctx, opt, text, enc, outPath)
+	return convertContent(ctx, opt, text, enc, outPath, lossy)
 }
 
 // ConvertText 直接使用已解码的文本与编码名称执行转换，避免 WebUI/桌面端重复落盘与重读。
@@ -111,10 +127,27 @@ func ConvertText(ctx context.Context, opt Options, text, encoding string) (*Resu
 	if encoding == "" {
 		encoding = "UTF-8"
 	}
-	return convertContent(ctx, opt, text, encoding, opt.Output)
+	return convertContent(ctx, opt, text, encoding, opt.Output, false)
 }
 
-func convertContent(ctx context.Context, opt Options, text, enc, outPath string) (*Result, error) {
+// decodeInput 读取并解码输入文件。encoding 非空时强制按该编码解码，否则自动探测；
+// 自动探测走容错路径，个别坏字节会被替换而不是让整本书转换失败。
+func decodeInput(path, encoding string) (text, enc string, lossy bool, err error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", false, err
+	}
+	if strings.TrimSpace(encoding) != "" {
+		s, derr := util.DecodeAs(b, strings.TrimSpace(encoding))
+		if derr != nil {
+			return "", "", false, derr
+		}
+		return s, strings.ToUpper(strings.TrimSpace(encoding)), false, nil
+	}
+	return util.DetectAndDecodeTolerant(b)
+}
+
+func convertContent(ctx context.Context, opt Options, text, enc, outPath string, lossy bool) (*Result, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -153,7 +186,7 @@ func convertContent(ctx context.Context, opt Options, text, enc, outPath string)
 	} else {
 		txtOpt := buildTxtOptions(cfg)
 		if opt.TXTOverrides != nil {
-			txtOpt = mergeTxtOptions(txtOpt, *opt.TXTOverrides)
+			txtOpt = mergeTxtOptions(txtOpt, *opt.TXTOverrides, opt.TXTOverrideAll)
 		}
 		var err error
 		chapters, err = txt.Parse(text, txtOpt)
@@ -212,15 +245,23 @@ func convertContent(ctx context.Context, opt Options, text, enc, outPath string)
 		ChapterCount: len(chapters),
 		Encoding:     enc,
 		OutputDir:    filepath.Dir(outPath),
+		LossyDecode:  lossy,
+	}
+	if lossy {
+		res.Warning = "输入文本存在无法解码的字节，已用替换符代替，请检查生成结果或用 --encoding 显式指定编码"
 	}
 
 	if opt.EnableMobi {
 		mobiOpt := buildMobiOptions(cfg)
-		if opt.KindleGenCompress > 0 {
+		// KindleGenCompressSet 让 -c0(不压缩) 这种"合法零值"也能生效；
+		// 未设标志时 0 表示"未指定"，保留 config 里的级别。
+		if opt.KindleGenCompressSet || opt.KindleGenCompress > 0 {
 			mobiOpt.Compress = opt.KindleGenCompress
 		}
 		mobiPath, merr := mobi.ConvertContext(ctx, mobiOpt, outPath)
 		if merr != nil {
+			// 返回已生成的 EPUB 结果 + 错误：调用方据此提示"EPUB 已生成但 MOBI 失败"，
+			// 而不是把整次转换当失败丢掉已经落盘的产物。
 			return res, fmt.Errorf("EPUB 已生成但 MOBI 失败: %w", merr)
 		}
 		res.MobiPath = mobiPath

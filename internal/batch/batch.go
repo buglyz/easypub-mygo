@@ -31,6 +31,11 @@ type Options struct {
 	EReadersPath string
 	FontIndex    int
 	EnableMobi   bool
+	// Encoding 强制指定输入编码(空=自动探测)，透传给单文件转换。
+	Encoding string
+	// KindleGenCompress / KindleGenCompressSet 透传 MOBI 压缩级别（0/1/2）。
+	KindleGenCompress    int
+	KindleGenCompressSet bool
 	// Quiet 抑制 kindlegen 输出。
 	Quiet bool
 	// SkipExisting 已存在同名 EPUB 时跳过该文件，便于重复执行（幂等）。
@@ -107,6 +112,28 @@ func RunContext(ctx context.Context, opt Options) ([]Result, error) {
 		outDir = opt.InputDir
 	}
 
+	// 预先分配输出文件名：同 stem 不同扩展名(如 a.txt / a.gbk)默认都会映射到 a.epub，
+	// 并发转换时会互相覆盖(Windows 上直接 rename 失败，Linux 上静默丢一个)。
+	// 冲突时用扩展名区分：a-gbk.epub、a-gbk2.epub…
+	outNames := make(map[string]string, len(files))
+	taken := make(map[string]bool, len(files))
+	for _, name := range files {
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		cand := stem + ".epub"
+		if taken[strings.ToLower(cand)] {
+			ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+			if ext == "" {
+				ext = "txt"
+			}
+			cand = stem + "-" + ext + ".epub"
+			for i := 2; taken[strings.ToLower(cand)]; i++ {
+				cand = fmt.Sprintf("%s-%s%d.epub", stem, ext, i)
+			}
+		}
+		taken[strings.ToLower(cand)] = true
+		outNames[name] = cand
+	}
+
 	results := make([]Result, len(files))
 	var completed atomic.Int64
 	var progressMu sync.Mutex
@@ -122,12 +149,12 @@ func RunContext(ctx context.Context, opt Options) ([]Result, error) {
 
 	processOne := func(idx int, name string) {
 		inPath := filepath.Join(opt.InputDir, name)
-		stem := strings.TrimSuffix(name, filepath.Ext(name))
-		outPath := filepath.Join(outDir, stem+".epub")
+		outPath := filepath.Join(outDir, outNames[name])
 
 		res := Result{Input: inPath, Output: outPath}
 		if err := ctx.Err(); err != nil {
-			res.Err = err
+			// 取消是"中止"而不是"失败"：单独标记，避免上层把被取消的文件计入失败数。
+			res.Err = ErrCanceled
 			results[idx] = res
 			notifyProgress(res)
 			return
@@ -142,15 +169,18 @@ func RunContext(ctx context.Context, opt Options) ([]Result, error) {
 		}
 
 		cr, cerr := converter.ConvertContext(ctx, converter.Options{
-			Input:        inPath,
-			Output:       outPath,
-			Title:        opt.Title,
-			Author:       opt.Author,
-			ConfigPath:   opt.ConfigPath,
-			EReadersPath: opt.EReadersPath,
-			FontIndex:    opt.FontIndex,
-			EnableMobi:   opt.EnableMobi,
-			Quiet:        opt.Quiet,
+			Input:                inPath,
+			Output:               outPath,
+			Title:                opt.Title,
+			Author:               opt.Author,
+			ConfigPath:           opt.ConfigPath,
+			EReadersPath:         opt.EReadersPath,
+			FontIndex:            opt.FontIndex,
+			EnableMobi:           opt.EnableMobi,
+			Encoding:             opt.Encoding,
+			Quiet:                opt.Quiet,
+			KindleGenCompress:    opt.KindleGenCompress,
+			KindleGenCompressSet: opt.KindleGenCompressSet,
 		})
 		if cerr != nil {
 			res.Err = cerr
@@ -199,3 +229,7 @@ func RunContext(ctx context.Context, opt Options) ([]Result, error) {
 
 // ErrSkipped 标记因目标已存在而跳过的文件。
 var ErrSkipped = fmt.Errorf("目标 EPUB 已存在,已跳过(--skip-existing)")
+
+// ErrCanceled 标记因 ctx 取消而未完成的文件。
+// 与 ErrSkipped 同级：调用方应把它统计为"已取消"而不是"失败"。
+var ErrCanceled = fmt.Errorf("转换已取消")

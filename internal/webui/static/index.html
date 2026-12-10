@@ -37,7 +37,7 @@
             <p class="step">步骤 1</p>
             <h2 id="sourceHeading">导入文本</h2>
           </div>
-          <p class="card-note">支持 .txt / .utf8 / .gbk，最大 64 MB</p>
+          <p class="card-note">支持 .txt / .utf8 / .gbk，最大 32 MB</p>
         </div>
 
         <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="选择或拖拽 TXT 文件">
@@ -108,6 +108,18 @@
             <span class="label">每章字数</span>
             <input type="number" id="splitCount" value="10000" min="100" max="500000" step="100">
           </label>
+          <label class="field">
+            <span class="label">文本编码</span>
+            <select id="encoding">
+              <option value="">自动探测</option>
+              <option value="UTF-8">UTF-8</option>
+              <option value="GBK">GBK</option>
+              <option value="GB18030">GB18030</option>
+              <option value="Big5">Big5</option>
+              <option value="UTF-16LE">UTF-16LE</option>
+              <option value="UTF-16BE">UTF-16BE</option>
+            </select>
+          </label>
         </div>
 
         <div class="option-row">
@@ -172,7 +184,7 @@
             <input type="checkbox" id="enableMobi">
             <span>
               <strong>同时生成 MOBI</strong>
-              <small>需要本机已安装 kindlegen</small>
+              <small>内置纯 Go MOBI 引擎，无需安装 kindlegen</small>
             </span>
           </label>
         </div>
