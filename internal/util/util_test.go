@@ -3,6 +3,12 @@ package util
 import (
 	"strings"
 	"testing"
+
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
+	xunicode "golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 func TestDetectAndDecode_UTF8WithBOM(t *testing.T) {
@@ -125,5 +131,178 @@ func TestDetectAndDecode_MalformedUTF8BOM(t *testing.T) {
 	text, enc, err := DetectAndDecode(bad)
 	if err == nil && enc == "UTF-8" {
 		t.Errorf("畸形 BOM 不应被标为 UTF-8, text=%q", text)
+	}
+}
+
+// encodeWith 用指定编码把 s 编码成字节，避免在测试里手写多字节码点。
+func encodeWith(t *testing.T, s string, e encoding.Encoding) []byte {
+	t.Helper()
+	out, _, err := transform.String(e.NewEncoder(), s)
+	if err != nil {
+		t.Fatalf("编码 %q 失败: %v", s, err)
+	}
+	return []byte(out)
+}
+
+func TestSanitizeXMLText(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"正常文本原样保留", "中文 abc 　全角", "中文 abc 　全角"},
+		{"保留 tab/换行/回车", "a\tb\nc\rd", "a\tb\nc\rd"},
+		{"丢弃 C0 控制符", "a\x00\x01\x02\x08b\x0b\x0c\x0e\x1f" + "c", "abc"},
+		{"丢弃 0xFFFE/0xFFFF", "a\uFFFEb\uFFFFc", "abc"},
+		{"保留 U+FFFD", "a\uFFFDb", "a\uFFFDb"},
+		{"保留全角空格与 CJK 标点", "\u3000“引号”。", "\u3000“引号”。"},
+	}
+	for _, c := range cases {
+		if got := SanitizeXMLText(c.in); got != c.want {
+			t.Errorf("%s: SanitizeXMLText(%q)=%q 期望 %q", c.name, c.in, got, c.want)
+		}
+	}
+	// 无需清洗时应原样返回同一字符串(快路径)。
+	s := "干净文本"
+	if got := SanitizeXMLText(s); got != s {
+		t.Errorf("快路径破坏了原文: %q", got)
+	}
+}
+
+func TestEscapeText_StripsXMLIllegalChars(t *testing.T) {
+	// GBK 文本里残留的 0x01/0x0B 等控制符不能进 XHTML。
+	got := EscapeText("段\x01落\x0b一\x0c。")
+	if got != "段落一。" {
+		t.Errorf("EscapeText 未清洗控制符: %q", got)
+	}
+	// 清洗与转义应同时生效。
+	got = EscapeText("a\x02<b>")
+	if got != "a&lt;b&gt;" {
+		t.Errorf("got %q 期望 %q", got, "a&lt;b&gt;")
+	}
+	if strings.ContainsAny(got, "\x01\x02") {
+		t.Errorf("结果仍含控制符: %q", got)
+	}
+}
+
+func TestEscapeForXMLAttr_StripsXMLIllegalChars(t *testing.T) {
+	got := EscapeForXMLAttr("标\x01题\"引\"")
+	want := "标题&quot;引&quot;"
+	if got != want {
+		t.Errorf("got %q 期望 %q", got, want)
+	}
+}
+
+func TestDetectAndDecode_Big5NotShadowedByGBK(t *testing.T) {
+	// GBK 几乎接受所有双字节组合，旧实现"首个成功即返回"会把 Big5 解成乱码。
+	const want = "中國台灣"
+	b := encodeWith(t, want, traditionalchinese.Big5)
+	got, enc, err := DetectAndDecode(b)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if enc != "Big5" {
+		t.Errorf("enc=%s 期望 Big5 (说明 GBK 仍然抢先)", enc)
+	}
+	if got != want {
+		t.Errorf("got=%q 期望 %q", got, want)
+	}
+}
+
+func TestDetectAndDecode_GBKStillPreferredForSimplified(t *testing.T) {
+	const want = "中文测试简体文本内容，这是常见的一行小说正文。"
+	b := encodeWith(t, want, simplifiedchinese.GBK)
+	got, enc, err := DetectAndDecode(b)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if got != want {
+		t.Errorf("got=%q 期望 %q (enc=%s)", got, want, enc)
+	}
+	if enc != "GBK" {
+		t.Errorf("enc=%s 期望 GBK", enc)
+	}
+}
+
+func TestDetectAndDecode_UTF16NoBOM(t *testing.T) {
+	const want = "Chapter 1 中文测试"
+	le := encodeWith(t, want, xunicode.UTF16(xunicode.LittleEndian, xunicode.IgnoreBOM))
+	if got, enc, err := DetectAndDecode(le); err != nil || enc != "UTF-16LE" || got != want {
+		t.Errorf("无 BOM UTF-16LE: got=%q enc=%s err=%v 期望 %q/UTF-16LE", got, enc, err, want)
+	}
+	be := encodeWith(t, want, xunicode.UTF16(xunicode.BigEndian, xunicode.IgnoreBOM))
+	if got, enc, err := DetectAndDecode(be); err != nil || enc != "UTF-16BE" || got != want {
+		t.Errorf("无 BOM UTF-16BE: got=%q enc=%s err=%v 期望 %q/UTF-16BE", got, enc, err, want)
+	}
+}
+
+func TestDecodeAs(t *testing.T) {
+	const cn = "中文"
+	cases := []struct {
+		name string
+		b    []byte
+		enc  string
+		want string
+	}{
+		{"UTF-8", []byte(cn), "UTF-8", cn},
+		{"utf-8 小写", []byte(cn), "utf-8", cn},
+		{"UTF-8 去 BOM", []byte{0xEF, 0xBB, 0xBF, 0xE4, 0xB8, 0xAD}, "UTF-8", "中"},
+		{"UTF-16LE 带 BOM", append([]byte{0xFF, 0xFE}, 0x2D, 0x4E, 0x87, 0x65), "utf-16le", cn},
+		{"UTF-16BE 带 BOM", append([]byte{0xFE, 0xFF}, 0x4E, 0x2D, 0x65, 0x87), "UTF16BE", cn},
+		{"GBK", []byte{0xD6, 0xD0, 0xCE, 0xC4}, "gbk", cn},
+		{"GB18030", []byte{0xD6, 0xD0, 0xCE, 0xC4}, "gb-18030", cn},
+		{"Big5", encodeWith(t, "中國", traditionalchinese.Big5), "big5", "中國"},
+	}
+	for _, c := range cases {
+		got, err := DecodeAs(c.b, c.enc)
+		if err != nil {
+			t.Errorf("%s: err %v", c.name, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q 期望 %q", c.name, got, c.want)
+		}
+	}
+
+	if _, err := DecodeAs([]byte("x"), "Shift_JIS"); err == nil {
+		t.Error("未知编码名应返回 error")
+	}
+	if _, err := DecodeAs([]byte{0x80, 0x81}, "UTF-8"); err == nil {
+		t.Error("UTF-8 遇到非法字节应返回 error")
+	}
+}
+
+func TestDetectAndDecodeTolerant_StrictPathNotLossy(t *testing.T) {
+	text, enc, lossy, err := DetectAndDecodeTolerant([]byte{0xD6, 0xD0, 0xCE, 0xC4})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if lossy {
+		t.Error("干净输入不应标记 lossy")
+	}
+	if text != "中文" || enc != "GBK" {
+		t.Errorf("got %q/%s 期望 中文/GBK", text, enc)
+	}
+}
+
+func TestDetectAndDecodeTolerant_LossyOnBadBytes(t *testing.T) {
+	// GBK "中文" 中插入一个非法单字节 0xFF，严格路径失败，容错路径应有损成功。
+	b := []byte{0xD6, 0xD0, 0xFF, 0xCE, 0xC4}
+	text, enc, lossy, err := DetectAndDecodeTolerant(b)
+	if err != nil {
+		t.Fatalf("容错路径不应返回 error: %v", err)
+	}
+	if !lossy {
+		t.Error("含非法字节应标记 lossy=true")
+	}
+	if enc == "" {
+		t.Error("enc 不应为空")
+	}
+	if !strings.Contains(text, "中") {
+		t.Errorf("应尽量保留可解码内容, got %q", text)
+	}
+	// 纯垃圾字节也必须容错返回，不 panic。
+	if _, _, lossy, err := DetectAndDecodeTolerant([]byte{0xFF, 0xFF, 0xFF, 0xFF}); err != nil || !lossy {
+		t.Errorf("纯垃圾字节: err=%v lossy=%v", err, lossy)
 	}
 }

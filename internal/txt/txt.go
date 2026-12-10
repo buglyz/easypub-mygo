@@ -39,7 +39,7 @@ type Options struct {
 	SplitCount int
 	// FullReg 完整正则模式串。非空则优先使用。
 	FullReg string
-	// SimpleRegP1/P2/P3 简易正则三段式：第段(P1) + 数字(P2: 0=阿拉伯,1=中文) + 尾段(P3)
+	// SimpleRegP1/P2/P3 简易正则三段式：第段(P1) + 数字(P2: 0=阿拉伯/中文混合,1=仅中文,2=仅阿拉伯) + 尾段(P3)
 	SimpleRegP1  string
 	SimpleRegP2  int
 	SimpleRegP3  string
@@ -109,6 +109,8 @@ func Parse(text string, opt Options) ([]Chapter, error) {
 		for _, p := range pats {
 			if p.MatchString(line) || (!same && p.MatchString(trim)) {
 				marks = append(marks, seg{title: trim, start: i})
+				// 一行最多产生一个切分点：命中首个正则即跳出，
+				// 因此 marks 天然按 start 严格递增，无需再做相邻去重。
 				break
 			}
 		}
@@ -125,9 +127,6 @@ func Parse(text string, opt Options) ([]Chapter, error) {
 			CharCount: countBodyRunes(lines, 0, len(lines)),
 		}}, nil
 	}
-
-	// 去重相邻同标题(同一行被多个正则命中)。
-	marks = dedupMarks(marks)
 
 	var chapters []Chapter
 	// 标题前的引子段落(若有)单独成章。
@@ -174,22 +173,6 @@ func Parse(text string, opt Options) ([]Chapter, error) {
 		}}, nil
 	}
 	return chapters, nil
-}
-
-func dedupMarks(marks []seg) []seg {
-	if len(marks) == 0 {
-		return marks
-	}
-	// 使用独立底层数组，避免污染调用方切片(防御性)。
-	out := make([]seg, 0, len(marks))
-	out = append(out, marks[0])
-	for _, m := range marks[1:] {
-		if m.start == out[len(out)-1].start {
-			continue
-		}
-		out = append(out, m)
-	}
-	return out
 }
 
 // assembleBody 把 lines[start:end] 收尾剪掉空行后，按段组装。
@@ -253,9 +236,11 @@ func splitByCount(lines []string, opt Options) []Chapter {
 	var chapters []Chapter
 	var curStart int
 	var curCount int
-	flush := func(end int) {
+	// flush 把 lines[curStart:end] 收成一章。allowEmpty 控制「区间内没有任何正文」时
+	// 是否仍按 ForceEmptyChapter 保留，用于区分「显式保留的空章」与「切完正文后剩余的空白尾巴」。
+	flush := func(end int, allowEmpty bool) {
 		body := assembleBody(lines, curStart, end, opt)
-		if len(body) > 0 || opt.ForceEmptyChapter {
+		if len(body) > 0 || (allowEmpty && opt.ForceEmptyChapter) {
 			chapters = append(chapters, Chapter{
 				Title:     fmt.Sprintf("第%d章", len(chapters)+1),
 				Body:      body,
@@ -277,10 +262,15 @@ func splitByCount(lines []string, opt Options) []Chapter {
 		stripped := strings.TrimLeft(trimmed, "\u3000 ")
 		curCount += utf8.RuneCountInString(stripped)
 		if curCount >= count && i+1 < len(lines) {
-			flush(i + 1)
+			flush(i+1, true)
 		}
 	}
-	flush(len(lines))
+	// 末尾收尾：curStart 已到文末说明上一次 flush 恰好切在最后一行之后，直接结束；
+	// 剩余区间全是空行且此前已产出章节时也不再追加，避免 ForceEmptyChapter 凭空多出一个空章
+	// （如 "一二三四五六七八九十\n\n" + SplitCount=5 曾切出第2章 0 字）。
+	if curStart < len(lines) {
+		flush(len(lines), len(chapters) == 0)
+	}
 	if len(chapters) == 0 {
 		chapters = append(chapters, Chapter{
 			Title:     "",
