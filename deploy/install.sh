@@ -18,11 +18,19 @@
 #   - systemctl restart easypub
 set -euo pipefail
 
+# 脚本自身所在目录：必须用它定位同目录的 easypub.service，
+# 否则从别处执行(如 sudo /tmp/install.sh)会找不到文件。
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+UNIT_SRC="${SCRIPT_DIR}/easypub.service"
+
 BIN_SRC="${1:-dist/easypub-linux-amd64}"
 ADDR="${2:-127.0.0.1:8080}"
 INSTALL_DIR="/opt/easypub"
 SERVICE_NAME="easypub"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
+# 令牌单独放 600 的环境文件，而不是写进 644 的 systemd 单元(单元文件对本地用户可读)。
+ENV_DIR="/etc/easypub"
+ENV_FILE="${ENV_DIR}/easypub.env"
 
 if [[ $EUID -ne 0 ]]; then
   echo "错误: 请用 root 或 sudo 运行" >&2
@@ -32,6 +40,11 @@ fi
 if [[ ! -f "${BIN_SRC}" ]]; then
   echo "错误: 未找到二进制 ${BIN_SRC}" >&2
   echo "请先构建: make linux  (产物在 dist/easypub-linux-amd64)" >&2
+  exit 1
+fi
+
+if [[ ! -f "${UNIT_SRC}" ]]; then
+  echo "错误: 未找到服务单元 ${UNIT_SRC}" >&2
   exit 1
 fi
 
@@ -47,7 +60,18 @@ echo "==> 安装二进制"
 install -o easypub -g easypub -m 0755 "${BIN_SRC}" "${INSTALL_DIR}/easypub"
 
 echo "==> 安装 systemd 服务"
-sed "s|-addr 127.0.0.1:8080|-addr ${ADDR}|" deploy/easypub.service > "${SERVICE_FILE}"
+sed "s|-addr 127.0.0.1:8080|-addr ${ADDR}|" "${UNIT_SRC}" > "${SERVICE_FILE}"
+chmod 644 "${SERVICE_FILE}"
+
+echo "==> 生成访问令牌 ${ENV_FILE}"
+install -d -m 0750 -o root -g root "${ENV_DIR}"
+if [[ ! -f "${ENV_FILE}" ]]; then
+  # umask 保证文件创建即 600，避免令牌在 chmod 前短暂可读。
+  (umask 077; printf 'EASYPUB_TOKEN=%s\n' "$(openssl rand -hex 24)" > "${ENV_FILE}")
+else
+  echo "    已存在，保留现有令牌"
+fi
+chmod 600 "${ENV_FILE}"
 
 echo "==> 权限"
 chown -R easypub:easypub "${INSTALL_DIR}"
@@ -63,8 +87,10 @@ echo "==> 完成。服务信息:"
 systemctl --no-pager status "${SERVICE_NAME}" | head -n 8 || true
 echo ""
 echo "下一步:"
-echo "  1. 设置访问令牌:"
-echo "     sed -i 's/^Environment=EASYPUB_TOKEN=.*/Environment=EASYPUB_TOKEN='$(openssl rand -hex 24)'/' ${SERVICE_FILE}"
-echo "     systemctl daemon-reload && systemctl restart ${SERVICE_NAME}"
+echo "  1. 访问令牌已写入 ${ENV_FILE}(权限 600)。查看/更换:"
+echo "     sudo cat ${ENV_FILE}    # 客户端用 X-Auth-Token 或 ?token= 传入"
+echo "     sudoedit ${ENV_FILE} && systemctl restart ${SERVICE_NAME}"
 echo "  2. 查看日志: journalctl -u ${SERVICE_NAME} -f"
 echo "  3. 可选: 把 config.xml 放到 ${INSTALL_DIR}/config.xml 以使用自定义排版/分章配置"
+echo "  4. 如需用域名反代访问，需把域名加入 EASYPUB_ALLOWED_HOSTS(防 DNS rebinding)，例如:"
+echo "     echo 'EASYPUB_ALLOWED_HOSTS=books.example.com' | sudo tee -a ${ENV_FILE}"

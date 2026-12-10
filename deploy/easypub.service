@@ -27,9 +27,12 @@ Group=easypub
 WorkingDirectory=/opt/easypub
 # WebUI 监听地址；默认仅本机，公网请改用 0.0.0.0:8080 并配置令牌。
 ExecStart=/opt/easypub/easypub serve -addr 127.0.0.1:8080 -dir /opt/easypub
-# 访问令牌：留空则不启用鉴权（仅建议本机/内网使用）。
+# 访问令牌与允许的 Host 从独立的环境文件读取（权限 600，避免令牌随 644 的单元文件泄漏）。
+# 留空/文件缺失则不启用鉴权（仅建议本机/内网使用）。
 # 生成随机令牌：openssl rand -hex 24
-Environment=EASYPUB_TOKEN=
+#   sudo install -d -m 0750 /etc/easypub
+#   sudo sh -c 'umask 077; echo EASYPUB_TOKEN=$(openssl rand -hex 24) > /etc/easypub/easypub.env'
+EnvironmentFile=-/etc/easypub/easypub.env
 Restart=on-failure
 RestartSec=3
 # 日志里显示启动信息
