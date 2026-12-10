@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -118,5 +119,84 @@ func TestLoadEReaders(t *testing.T) {
 	}
 	if len(er.Models[0].Fonts) != 2 || er.Models[0].Fonts[1] != "res:///d/e/f.ttf" {
 		t.Errorf("Fonts=%v", er.Models[0].Fonts)
+	}
+}
+
+// Save 必须写出 <EasyPubConfig> 根元素，而不是类型名 <Root>。
+func TestSave_RootElementName(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.xml")
+	cfg := &Root{XMLVersion: "2", EReadersConfig: "ereaders.xml"}
+	cfg.Recent.LineHeight = 150
+	if err := Save(p, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	if !strings.Contains(got, "<EasyPubConfig>") {
+		t.Errorf("根元素应为 <EasyPubConfig>, got:\n%s", got)
+	}
+	if strings.Contains(got, "<Root>") || strings.Contains(got, "</Root>") {
+		t.Errorf("不应出现类型名根元素 <Root>, got:\n%s", got)
+	}
+	if !strings.HasPrefix(got, "<?xml") {
+		t.Errorf("缺少 XML 头, got:\n%s", got)
+	}
+	// 能被自己重新加载（XMLName 声明与内容一致）。
+	back, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if back.Recent.LineHeight != 150 || back.XMLVersion != "2" {
+		t.Errorf("往返字段不一致: %#v", back)
+	}
+	// 首次保存不应产生 .bak。
+	if _, err := os.Stat(p + ".bak"); !os.IsNotExist(err) {
+		t.Errorf("首次保存不应生成 .bak, err=%v", err)
+	}
+}
+
+// 覆盖已有文件时先备份为 .bak，且保存后原文件是完整 XML。
+func TestSave_BacksUpExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.xml")
+	orig := `<?xml version="1.0" encoding="utf-8"?>
+<EasyPubConfig>
+  <!--说明性注释：Save 会丢失注释，靠 .bak 兜底-->
+  <XMLVersion>2</XMLVersion>
+</EasyPubConfig>
+`
+	if err := os.WriteFile(p, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(p, &Root{XMLVersion: "2"}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	bak, err := os.ReadFile(p + ".bak")
+	if err != nil {
+		t.Fatalf("缺少 .bak: %v", err)
+	}
+	if string(bak) != orig {
+		t.Errorf(".bak 应原样保存旧文件, got:\n%s", bak)
+	}
+	now, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(now), "<EasyPubConfig>") || !strings.HasSuffix(strings.TrimSpace(string(now)), "</EasyPubConfig>") {
+		t.Errorf("保存结果不是完整 XML, got:\n%s", now)
+	}
+	// 目录里不应残留临时文件。
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("残留临时文件: %s", e.Name())
+		}
 	}
 }

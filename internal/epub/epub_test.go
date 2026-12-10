@@ -3,8 +3,10 @@ package epub
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -321,6 +323,102 @@ func TestBuild_DeterministicCRLFAndAtomicCleanup(t *testing.T) {
 		}
 		if bytes.Contains(data, []byte("\n")) && !bytes.Contains(data, []byte("\r\n")) {
 			t.Errorf("%s 应使用 CRLF", f.Name)
+		}
+	}
+}
+
+// 直接解析 zip 局部文件头，验证 mimetype 条目 extraLen == 0
+// 且 MS-DOS 日期字段落在合法范围（OCF 要求 mimetype 不得带 extra field）。
+func TestMimetypeLocalHeaderNoExtra(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.epub")
+	if err := New(sampleBook()).Build(out); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 30 {
+		t.Fatalf("epub 太短: %d 字节", len(data))
+	}
+	le := binary.LittleEndian
+	if sig := le.Uint32(data[0:4]); sig != 0x04034b50 {
+		t.Fatalf("首个局部文件头签名错误: %#x", sig)
+	}
+	method := le.Uint16(data[8:10])
+	modTime := le.Uint16(data[10:12])
+	modDate := le.Uint16(data[12:14])
+	nameLen := int(le.Uint16(data[26:28]))
+	extraLen := int(le.Uint16(data[28:30]))
+
+	if nameLen <= 0 || 30+nameLen > len(data) {
+		t.Fatalf("nameLen=%d 越界(总长 %d)", nameLen, len(data))
+	}
+	name := string(data[30 : 30+nameLen])
+	t.Logf("首个条目 name=%q method=%d extraLen=%d modTime=%#04x modDate=%#04x",
+		name, method, extraLen, modTime, modDate)
+	head := data[:30+nameLen+extraLen+len(mimetypeContent)]
+	if len(head) > 64 {
+		head = head[:64]
+	}
+	t.Logf("前 %d 字节: % x", len(head), head)
+
+	if name != "mimetype" {
+		t.Fatalf("首个条目应为 mimetype,得到 %q", name)
+	}
+	if method != zip.Store {
+		t.Errorf("mimetype 应 store(0), 得到 %d", method)
+	}
+	if extraLen != 0 {
+		t.Errorf("mimetype 局部头 extraLen=%d, OCF 要求 0", extraLen)
+	}
+
+	// MS-DOS 日期：高 7 位 = 年-1980，中 4 位 = 月，低 5 位 = 日。
+	year := int(modDate>>9) + 1980
+	month := int(modDate>>5) & 0x0f
+	day := int(modDate) & 0x1f
+	if year < 1980 || year > 2107 {
+		t.Errorf("mimetype DOS 年份 %d 越界(应 1980..2107)", year)
+	}
+	if month < 1 || month > 12 || day < 1 || day > 31 {
+		t.Errorf("mimetype DOS 日期非法: %04d-%02d-%02d", year, month, day)
+	}
+	t.Logf("mimetype DOS 时间戳 = %04d-%02d-%02d %02d:%02d:%02d",
+		year, month, day, int(modTime>>11), int(modTime>>5)&0x3f, int(modTime&0x1f)*2)
+
+	// 无 extra → mimetype 内容紧跟文件名。
+	off := 30 + nameLen + extraLen
+	if off+len(mimetypeContent) > len(data) {
+		t.Fatalf("mimetype 内容越界")
+	}
+	if got := string(data[off : off+len(mimetypeContent)]); got != mimetypeContent {
+		t.Errorf("mimetype 内容=%q", got)
+	}
+}
+
+// 所有条目时间戳都应落在 DOS 可表示范围内，不再出现 2098 回绕。
+func TestBuild_TimestampsInDOSRange(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.epub")
+	if err := New(sampleBook()).Build(out); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	r, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatalf("OpenReader: %v", err)
+	}
+	defer r.Close()
+	for _, f := range r.File {
+		y := f.Modified.Year()
+		if y < 1980 || y > 2107 {
+			t.Errorf("%s 时间戳年份 %d 越界", f.Name, y)
+		}
+		if y == 2098 {
+			t.Errorf("%s 时间戳仍回绕成 2098 年", f.Name)
+		}
+		if f.Name == "mimetype" && len(f.Extra) != 0 {
+			t.Errorf("mimetype 中央目录 extra 长度=%d, 应为 0", len(f.Extra))
 		}
 	}
 }

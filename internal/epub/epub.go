@@ -96,8 +96,18 @@ var (
 	utf8BOM   = []byte{0xEF, 0xBB, 0xBF}
 	crlfBytes = []byte("\r\n")
 	// fixedZipTime 固定时间戳，避免每次生成因 Modified 不同导致字节级 diff。
-	fixedZipTime = time.Unix(0, 0).UTC()
+	// 取 DOS 时间下限 1980-01-01：time.Unix(0,0) 早于 1980，会被 MS-DOS 日期
+	// 字段回绕成 2098-01-01（实测 modDate=0xEC21）。
+	fixedZipTime = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 )
+
+// msDosTime 把时间换算成 zip 头里的 MS-DOS 日期/时间字段。
+func msDosTime(t time.Time) (dosDate, dosTime uint16) {
+	t = t.UTC()
+	dosDate = uint16(t.Day() + int(t.Month())<<5 + (t.Year()-1980)<<9)
+	dosTime = uint16(t.Second()/2 + t.Minute()<<5 + t.Hour()<<11)
+	return dosDate, dosTime
+}
 
 // New 创建生成器。
 func New(b *Book) *Generator {
@@ -155,7 +165,7 @@ func (g *Generator) Build(outPath string) error {
 func (g *Generator) WriteEPUB(dst io.Writer) error {
 	w := zip.NewWriter(dst)
 
-	if err := writeRawEntry(w, "mimetype", zip.Store, []byte(mimetypeContent)); err != nil {
+	if err := writeMimetype(w, mimetypeContent); err != nil {
 		return err
 	}
 	if err := writeTextEntry(w, "META-INF/container.xml", containerXML, false); err != nil {
@@ -188,6 +198,27 @@ func (g *Generator) WriteEPUB(dst io.Writer) error {
 		return err
 	}
 	return w.Close()
+}
+
+// writeMimetype 写 OCF 要求的 mimetype 条目。
+//
+// OCF 规定 mimetype 必须是首个条目、Store 且不带 extra field。Go 的 zip 在
+// FileHeader.Modified 非零时会自动追加 9 字节 "UT" 扩展时间戳，因此这里不设
+// Modified，改为直接给 ModifiedDate/ModifiedTime（1980-01-01），
+// 保证局部头 extraLen == 0。
+func writeMimetype(w *zip.Writer, content string) error {
+	dosDate, dosTime := msDosTime(fixedZipTime)
+	fw, err := w.CreateHeader(&zip.FileHeader{
+		Name:         "mimetype",
+		Method:       zip.Store,
+		ModifiedDate: dosDate,
+		ModifiedTime: dosTime,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(fw, content)
+	return err
 }
 
 func writeRawEntry(w *zip.Writer, name string, method uint16, content []byte) error {

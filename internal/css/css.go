@@ -6,6 +6,7 @@ package css
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -48,10 +49,16 @@ func Generate(o Options) string {
 	}
 	if o.LineHeight == 0 {
 		o.LineHeight = 120
+	} else {
+		o.LineHeight = clampInt(o.LineHeight, 50, 300)
 	}
 	if o.FontSize == 0 {
 		o.FontSize = 100
+	} else {
+		o.FontSize = clampInt(o.FontSize, 50, 300)
 	}
+	o.MarginTop = clampInt(o.MarginTop, 0, 50)
+	o.Indent = clampIndent(o.Indent)
 	if o.TextAlign < 0 || o.TextAlign > 3 {
 		o.TextAlign = 0
 	}
@@ -72,9 +79,7 @@ func Generate(o Options) string {
 			if i > 0 {
 				b.WriteString(",\n           ")
 			}
-			b.WriteString("url(")
-			b.WriteString(s)
-			b.WriteString(")")
+			b.WriteString(cssURL(s))
 		}
 		b.WriteString(";\n")
 	}
@@ -253,5 +258,84 @@ func Generate(o Options) string {
 		b.WriteString(rule)
 	}
 
+	return b.String()
+}
+
+// clampInt 把 v 限制在 [lo, hi] 内，防止手改 config.xml 写出负数或天文数字。
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// clampIndent 把首行缩进限制在 [0, 8]em；NaN/Inf 归零。
+func clampIndent(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	if v < 0 {
+		return 0
+	}
+	if v > 8 {
+		return 8
+	}
+	return v
+}
+
+// cssURL 生成 @font-face 的 src 项。
+//
+// 安全字符（默认的 res:///system/fonts/... 这类路径）保持 url(path) 原样输出，
+// 与样例 epub 字节一致；一旦出现可能逃出 url()/规则块或破坏 src 列表的字符，
+// 就改用 url("转义后路径")。
+func cssURL(s string) string {
+	if isSafeURL(s) {
+		return "url(" + s + ")"
+	}
+	return `url("` + escapeCSSString(s) + `")`
+}
+
+// isSafeURL 判断路径能否不加引号直接放进 url() 且不会改变 CSS 解析结果。
+// 空路径也走转义分支（url() 空参数无意义）。
+func isSafeURL(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		// 只放行可见 ASCII；空白、控制字符与非 ASCII 一律走转义分支。
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+		switch r {
+		case '"', '\'', '(', ')', '\\', ';', '{', '}', ',':
+			return false
+		}
+	}
+	return true
+}
+
+// escapeCSSString 按 CSS 字符串规则转义：反斜杠与双引号加转义，
+// 换行/回车/制表替换为空格，其余控制字符直接丢弃。
+func escapeCSSString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n', '\r', '\t':
+			b.WriteByte(' ')
+		default:
+			if r < 0x20 || r == 0x7f {
+				continue
+			}
+			b.WriteRune(r)
+		}
+	}
 	return b.String()
 }

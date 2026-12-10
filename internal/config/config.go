@@ -11,6 +11,9 @@ import (
 
 // Root 对应 config.xml 的根节点 <EasyPubConfig>。
 type Root struct {
+	// XMLName 显式声明根元素名。缺了它 MarshalIndent 会用类型名写出 <Root>，
+	// 与原版 EasyPub 的 config.xml 无法互换。
+	XMLName        xml.Name        `xml:"EasyPubConfig"`
 	XMLVersion     string          `xml:"XMLVersion"`
 	EReadersConfig string          `xml:"eReadersConfig"`
 	MyRegExp       MyRegExp        `xml:"MyRegExp"`
@@ -151,11 +154,70 @@ func LoadEReadersFile(path string) (*EReaders, error) {
 }
 
 // Save 将配置写回 path。
+//
+// 写入策略：先写同目录临时文件，成功后再 rename 覆盖，保证中途失败不会把原文件
+// 截断成半截 XML。目标文件已存在时先复制一份 path+".bak" 作为回滚副本。
+//
+// 已知取舍：Save 走结构体映射重新序列化，原文件里的注释与未在 Root 中声明的
+// 节点不会保留。想保留注释需要按 token 流做"只替换已知节点"的增量改写，
+// 实现与回归风险都高于收益（config.xml 的注释只影响可读性，不影响行为），
+// 因此这里选择可靠的最小方案，并靠 .bak 兜住人工回滚。
 func Save(path string, r *Root) error {
 	b, err := xml.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
 	}
 	out := append([]byte(xml.Header), b...)
-	return os.WriteFile(path, out, 0o644)
+
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	// 未成功 rename 时清理临时文件；成功时把 tmpPath 置空跳过删除。
+	defer func() {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(out); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// CreateTemp 建的是 0600，改回常规权限，避免保存后配置变“私有”。
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return err
+	}
+
+	if _, err := os.Stat(path); err == nil {
+		if err := copyFile(path, path+".bak"); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	tmpPath = ""
+	return nil
+}
+
+// copyFile 把 src 原样复制到 dst（用于 Save 前的 .bak 备份）。
+func copyFile(src, dst string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, b, 0o644)
 }
