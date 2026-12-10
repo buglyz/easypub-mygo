@@ -4,7 +4,29 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"unicode/utf8"
 )
+
+// maxCNCXLabelBytes 是单条 CNCX 标题的字节上限（Kindle 侧不期望超长 label）。
+const maxCNCXLabelBytes = 512
+
+// truncateCNCXLabel 将标题字节裁剪到不超过 max 字节，并回退到 UTF-8 字符起点。
+// 直接按字节截断会把 3 字节汉字劈成两半，产出非法 UTF-8，Kindle 上表现为乱码或标题被丢弃。
+func truncateCNCXLabel(s string, max int) []byte {
+	lbl := []byte(s)
+	if len(lbl) <= max {
+		return lbl
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(lbl[cut]) {
+		cut--
+	}
+	if cut <= 0 {
+		// 整段都是续字节（输入本身不是合法 UTF-8），退化为硬截断，至少保留非空 label。
+		cut = max
+	}
+	return lbl[:cut]
+}
 
 // encodeVWIForward 编码 Kindle 前向变长整数（VWI）：
 // 每字节承载 7 位有效数据，最高位 bit7=1 表示最后一个字节（与 sample_c0.mobi CNCX/INDX 字节实测一致）。
@@ -28,10 +50,10 @@ func encodeVWIForward(val uint32) []byte {
 }
 
 // buildNCXIndex 构建标准 MOBI NCX 目录索引记录序列：[INDX 0 (头), INDX 1..K (条目页), CNCX 1..M (标题池)]。
-// 返回记录列表和 CNCX 记录数；若 entries 为空返回 nil。
-func buildNCXIndex(entries []ncxIndexEntry) ([][]byte, int) {
+// 若 entries 为空返回 nil。CNCX 记录数由 INDX 0 头部的字段自行描述，无需额外返回。
+func buildNCXIndex(entries []ncxIndexEntry) [][]byte {
 	if len(entries) == 0 {
-		return nil, 0
+		return nil
 	}
 
 	// 1. 构建 CNCX 标题池（单条记录上限 65500 字节）
@@ -41,10 +63,7 @@ func buildNCXIndex(entries []ncxIndexEntry) ([][]byte, int) {
 	labelOffsets := make([]uint32, len(entries))
 
 	for i, e := range entries {
-		lbl := []byte(e.Label)
-		if len(lbl) > 512 {
-			lbl = lbl[:512]
-		}
+		lbl := truncateCNCXLabel(e.Label, maxCNCXLabelBytes)
 		itemLen := len(encodeVWIForward(uint32(len(lbl)))) + len(lbl)
 		if curCNCX.Len() > 0 && curCNCX.Len()+itemLen > maxCNCXSize {
 			cncxRecs = append(cncxRecs, append([]byte(nil), curCNCX.Bytes()...))
@@ -113,10 +132,10 @@ func buildNCXIndex(entries []ncxIndexEntry) ([][]byte, int) {
 
 		rec := make([]byte, 192+body.Len()+idxt.Len())
 		copy(rec[0:4], "INDX")
-		binary.BigEndian.PutUint32(rec[4:8], 192)              // header_len
-		binary.BigEndian.PutUint32(rec[8:12], 0)               // index_type
-		binary.BigEndian.PutUint32(rec[12:16], 1)              // idxt_encoding / type=1 (data page)
-		binary.BigEndian.PutUint32(rec[16:20], 0)              // unknown
+		binary.BigEndian.PutUint32(rec[4:8], 192) // header_len
+		binary.BigEndian.PutUint32(rec[8:12], 0)  // index_type
+		binary.BigEndian.PutUint32(rec[12:16], 1) // idxt_encoding / type=1 (data page)
+		binary.BigEndian.PutUint32(rec[16:20], 0) // unknown
 		binary.BigEndian.PutUint32(rec[20:24], uint32(idxtOff))
 		binary.BigEndian.PutUint32(rec[24:28], uint32(end-start))
 		binary.BigEndian.PutUint32(rec[28:32], 0xFFFFFFFF)
@@ -199,5 +218,5 @@ func buildNCXIndex(entries []ncxIndexEntry) ([][]byte, int) {
 		all = append(all, p.rec)
 	}
 	all = append(all, cncxRecs...)
-	return all, len(cncxRecs)
+	return all
 }

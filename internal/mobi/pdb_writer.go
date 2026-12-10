@@ -1,9 +1,11 @@
 package mobi
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
+	"image"
 	"strings"
 	"time"
 )
@@ -22,7 +24,8 @@ type exthEntry struct {
 }
 
 // buildMOBIFile 将解析好的 epubBook 与扁平化内容打包为标准 MOBI6 文件并原子落盘。
-func buildMOBIFile(book *epubBook, flat *flattenedBook, compress int, outPath string) error {
+// ctx 用于在分块压缩与图片转码这两个耗时阶段响应取消。
+func buildMOBIFile(ctx context.Context, book *epubBook, flat *flattenedBook, compress int, outPath string) error {
 	// 1. 按 4096 字节对齐 UTF-8 字符边界切分 HTML 正文
 	rawChunks := splitUTF8Chunks(flat.HTML, palmDOCRecordSize)
 	textLen := uint32(len(flat.HTML))
@@ -31,10 +34,22 @@ func buildMOBIFile(book *epubBook, flat *flattenedBook, compress int, outPath st
 	var textRecords [][]byte
 	var huffRecords [][]byte
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	switch compress {
 	case 0:
 		compType = mobiCompNone
 		textRecords = rawChunks
+	case 1:
+		compType = mobiCompPalmDOC
+		textRecords = make([][]byte, len(rawChunks))
+		for i, ch := range rawChunks {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			textRecords[i] = compressPalmDOC(ch)
+		}
 	case 2:
 		enc, err := buildHuffDic(rawChunks)
 		if err != nil {
@@ -43,42 +58,51 @@ func buildMOBIFile(book *epubBook, flat *flattenedBook, compress int, outPath st
 		compType = mobiCompHuffDic
 		textRecords = make([][]byte, len(rawChunks))
 		for i, ch := range rawChunks {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			textRecords[i] = enc.compressChunk(ch)
 		}
 		huffRecords = make([][]byte, 0, 1+len(enc.cdicRecords))
 		huffRecords = append(huffRecords, enc.huffRecord)
 		huffRecords = append(huffRecords, enc.cdicRecords...)
-	default: // 默认 -c1: PalmDOC LZ77
-		compType = mobiCompPalmDOC
-		textRecords = make([][]byte, len(rawChunks))
-		for i, ch := range rawChunks {
-			textRecords[i] = compressPalmDOC(ch)
-		}
+	default:
+		// 非法压缩级别必须报错，不能静默当成 -c1：调用方传错值时会拿到与预期不符的产物。
+		return fmt.Errorf("不支持的压缩级别 %d", compress)
 	}
 
-	// 2. 准备图片记录（规范化转码为 JPEG；若有封面图则顺带生成缩略图）
-	var imgRecords [][]byte
-	hasCover := false
-	hasThumb := false
+	// 2. 准备图片记录（规范化转码为 JPEG）
+	// 正文图片必须严格按 flat.Images 的原下标顺序逐条落位：recindex 在扁平化阶段
+	// 已按 1-based 下标写死，任何"跳过"都会让后面的图片整体前移并与 recindex 错位。
+	// 因此转码失败时用 1x1 占位 JPEG 顶住槽位，而不是 continue。
+	imgRecords := make([][]byte, 0, len(flat.Images)+1)
+	var coverObj image.Image
 	for idx, raw := range flat.Images {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		jpg, imgObj := normalizeImageToJPEG(raw)
 		if len(jpg) == 0 {
-			continue
+			jpg = placeholderJPEG
 		}
 		imgRecords = append(imgRecords, jpg)
 		if idx == 0 && flat.HasCoverImg {
-			hasCover = true
-			if imgObj != nil {
-				if thumb := buildThumbnailJPEG(imgObj, 180, 240); len(thumb) > 0 {
-					imgRecords = append(imgRecords, thumb)
-					hasThumb = true
-				}
-			}
+			coverObj = imgObj
+		}
+	}
+	hasCover := flat.HasCoverImg && len(imgRecords) > 0
+	// 缩略图只能追加在所有正文图片之后：插在封面后面会让 [封面, 缩略图, 插图1...] 的
+	// 实际 record 顺序与 [封面, 插图1, ...] 的 recindex 编号整体错开一格。
+	thumbIdx := -1
+	if hasCover && coverObj != nil {
+		if thumb := buildThumbnailJPEG(coverObj, 180, 240); len(thumb) > 0 {
+			imgRecords = append(imgRecords, thumb)
+			thumbIdx = len(imgRecords) - 1
 		}
 	}
 
 	// 3. 构建 NCX INDX 目录记录
-	indxRecords, _ := buildNCXIndex(flat.NCXEntries)
+	indxRecords := buildNCXIndex(flat.NCXEntries)
 
 	// 4. 计算所有非文本记录在 PalmDB 中的精确索引位置
 	// 布局：
@@ -86,7 +110,7 @@ func buildMOBIFile(book *epubBook, flat *flattenedBook, compress int, outPath st
 	//   [1 .. N]          Text records
 	//   [N+1 .. ]         HUFF + CDIC records (仅 -c2)
 	//   [...]             INDX 0 + INDX data + CNCX (若有)
-	//   [...]             Image records (若有，封面占首个、缩略图占第二个)
+	//   [...]             Image records (若有，顺序 = flat.Images 原序，缩略图追加在最后)
 	//   [...]             FLIS (36B)
 	//   [...]             FCIS (52B)
 	//   [...]             EOF  (4B: E9 8E 0D 0A)
@@ -140,8 +164,9 @@ func buildMOBIFile(book *epubBook, flat *flattenedBook, compress int, outPath st
 	}
 	if hasCover {
 		exthEntries = append(exthEntries, exthEntry{Type: 201, Data: u32Bytes(0)})
-		if hasThumb {
-			exthEntries = append(exthEntries, exthEntry{Type: 202, Data: u32Bytes(1)})
+		if thumbIdx >= 0 {
+			// EXTH 202 是缩略图相对 firstImgIdx 的 0-based 偏移，必须跟着实际落位走。
+			exthEntries = append(exthEntries, exthEntry{Type: 202, Data: u32Bytes(uint32(thumbIdx))})
 		}
 		exthEntries = append(exthEntries, exthEntry{Type: 203, Data: u32Bytes(0)})
 	}
@@ -199,11 +224,13 @@ func buildMOBIFile(book *epubBook, flat *flattenedBook, compress int, outPath st
 	binary.BigEndian.PutUint32(rec0[120:124], 0)    // huff table offset
 	binary.BigEndian.PutUint32(rec0[124:128], 0)    // huff table count
 	binary.BigEndian.PutUint32(rec0[128:132], 0x50) // EXTH flags: bit 6 (0x40) EXTH present | bit 4 (0x10)
-	// DRM fields = 0xFFFFFFFF (no DRM)
-	binary.BigEndian.PutUint32(rec0[168:172], noRecord)
-	binary.BigEndian.PutUint32(rec0[172:176], noRecord)
-	binary.BigEndian.PutUint32(rec0[176:180], 0)
-	binary.BigEndian.PutUint32(rec0[180:184], 0)
+	// DRM 四元组（相对 MOBI 头 0x94..0xA0，即 rec0[164:180]）：
+	// 无 DRM 的标准表示是 offset=0xFFFFFFFF、count=0、size=0、flags=0。
+	// 若整体后移一格，count 会写成 0xFFFFFFFF，严格校验的解析器会判定文件受 DRM 保护并拒读。
+	binary.BigEndian.PutUint32(rec0[164:168], noRecord) // DRM offset
+	binary.BigEndian.PutUint32(rec0[168:172], 0)        // DRM count
+	binary.BigEndian.PutUint32(rec0[172:176], 0)        // DRM size
+	binary.BigEndian.PutUint32(rec0[176:180], 0)        // DRM flags
 	// First/last content record numbers (1-based)
 	binary.BigEndian.PutUint16(rec0[192:194], 1)
 	binary.BigEndian.PutUint16(rec0[194:196], uint16(len(textRecords)))

@@ -27,10 +27,23 @@ type epubBook struct {
 }
 
 type epubChapter struct {
-	ID   string
 	Href string // 相对 OPF 目录的规范化路径
 	HTML string
 }
+
+const (
+	// maxImageEntryBytes 单张图片的解压后读取上限。
+	// zip 头里声明的 UncompressedSize64 不可信（zip bomb 可以声明 100GB），
+	// 必须靠 io.LimitReader 兜住，否则一张高压缩比图片就能打爆内存。
+	maxImageEntryBytes = 32 << 20
+
+	// maxNavDepth 是 NCX navPoint 的最大嵌套深度。
+	// flattenNavPoints 每层递归一次，深层嵌套会直接触发 fatal error: stack overflow（recover 接不住）。
+	maxNavDepth = 32
+
+	// maxNavPoints 是 NCX 目录项的总数上限，避免超大 NCX 撑爆内存与后续 INDX 构建。
+	maxNavPoints = 200000
+)
 
 type epubNavPoint struct {
 	Title string
@@ -112,17 +125,10 @@ func readEPUB(epubPath string) (*epubBook, error) {
 	}
 
 	readEntry := func(p string) ([]byte, error) {
-		p = path.Clean(strings.ReplaceAll(p, "\\", "/"))
-		f, ok := files[p]
-		if !ok {
-			return nil, fmt.Errorf("EPUB 内缺少文件: %s", p)
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil, err
-		}
-		defer rc.Close()
-		return io.ReadAll(rc)
+		return readZipEntry(files, p, 0)
+	}
+	readImageEntry := func(p string) ([]byte, error) {
+		return readZipEntry(files, p, maxImageEntryBytes)
 	}
 
 	// 1. 定位 OPF 路径
@@ -204,7 +210,9 @@ func readEPUB(epubPath string) (*epubBook, error) {
 			}
 		}
 		if strings.HasPrefix(strings.ToLower(it.MediaType), "image/") {
-			if raw, rerr := readEntry(resolveZipPath(cleanHref)); rerr == nil && len(raw) > 0 {
+			// 图片读取失败继续容忍：缺图只影响观感，不该让整本书转换失败；
+			// 缺失的图片不会进入 flat.Images，对应的 <img> 在扁平化阶段会被丢弃。
+			if raw, rerr := readImageEntry(resolveZipPath(cleanHref)); rerr == nil && len(raw) > 0 {
 				book.Images[cleanHref] = raw
 			}
 		}
@@ -223,6 +231,7 @@ func readEPUB(epubPath string) (*epubBook, error) {
 	}
 
 	// 4. 按 spine 顺序读取所有 XHTML 章节
+	var failedChapters []string
 	for _, ref := range pkg.Spine.Itemrefs {
 		me, ok := manifest[ref.IDRef]
 		if !ok {
@@ -230,13 +239,18 @@ func readEPUB(epubPath string) (*epubBook, error) {
 		}
 		raw, rerr := readEntry(resolveZipPath(me.href))
 		if rerr != nil {
+			// 章节读取失败不能静默跳过：丢 1 章和丢 20 章的表现完全一样，
+			// 残缺产物会被当作转换成功交付，因此先收集，读完统一报错。
+			failedChapters = append(failedChapters, fmt.Sprintf("%s(%v)", me.href, rerr))
 			continue
 		}
 		book.Spine = append(book.Spine, epubChapter{
-			ID:   ref.IDRef,
 			Href: me.href,
 			HTML: string(stripUTF8BOM(raw)),
 		})
+	}
+	if len(failedChapters) > 0 {
+		return nil, fmt.Errorf("EPUB 有 %d 个 spine 章节读取失败（首个: %s）", len(failedChapters), failedChapters[0])
 	}
 	if len(book.Spine) == 0 {
 		return nil, fmt.Errorf("EPUB spine 中没有可用的章节内容")
@@ -257,7 +271,15 @@ func readEPUB(epubPath string) (*epubBook, error) {
 }
 
 func flattenNavPoints(dst *[]epubNavPoint, points []ncxNavPoint, ncxDir string, depth int) {
+	// 深度与总量双上限：畸形/恶意 NCX 的深层嵌套会让递归打爆 goroutine 栈，
+	// 而 stack overflow 属于 fatal error，recover 接不住，只能从源头限深。
+	if depth > maxNavDepth {
+		return
+	}
 	for _, np := range points {
+		if len(*dst) >= maxNavPoints {
+			return
+		}
 		title := strings.TrimSpace(np.Label.Text)
 		src := strings.TrimSpace(np.Content.Src)
 		if title != "" && src != "" {
@@ -297,4 +319,31 @@ func firstNonEmpty(list []string) string {
 
 func stripUTF8BOM(b []byte) []byte {
 	return bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
+}
+
+// readZipEntry 按规范化路径读取一条 zip 条目。
+// limit > 0 时限制解压后字节数（多读 1 字节用于判定是否超限）：zip 条目声明的大小
+// 由压缩包自己给出、完全不可信，高压缩比条目只有读取上限能真正约束内存占用。
+func readZipEntry(files map[string]*zip.File, p string, limit int64) ([]byte, error) {
+	p = path.Clean(strings.ReplaceAll(p, "\\", "/"))
+	f, ok := files[p]
+	if !ok {
+		return nil, fmt.Errorf("EPUB 内缺少文件: %s", p)
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	if limit <= 0 {
+		return io.ReadAll(rc)
+	}
+	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("EPUB 内文件解压后超过 %d 字节上限: %s", limit, p)
+	}
+	return data, nil
 }

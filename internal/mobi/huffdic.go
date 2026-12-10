@@ -7,6 +7,15 @@ import (
 	"unicode/utf8"
 )
 
+// HUFF 记录（2584B）内部各数据段的标准偏移，详见 buildHuffDic 中的说明。
+const (
+	huffRecordSize = 2584
+	huffOff1       = 24   // dict1 Big-Endian
+	huffOff2       = 1048 // dict2 Big-Endian
+	huffOff3       = 1304 // dict1 Little-Endian
+	huffOff4       = 2328 // dict2 Little-Endian
+)
+
 // huffDicEncoder 实现 Amazon Kindle HUFF/CDIC (-c2) 词典哈夫曼压缩。
 type huffDicEncoder struct {
 	huffRecord  []byte
@@ -173,20 +182,28 @@ func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
 		}
 	}
 
-	huffRec := make([]byte, 2584)
+	huffRec := make([]byte, huffRecordSize)
 	copy(huffRec[0:4], "HUFF")
-	binary.BigEndian.PutUint32(huffRec[4:8], 24)
-	binary.BigEndian.PutUint32(huffRec[8:12], 24)
-	binary.BigEndian.PutUint32(huffRec[12:16], 1048)
-	binary.BigEndian.PutUint32(huffRec[16:20], 1304)
-	binary.BigEndian.PutUint32(huffRec[20:24], 2328)
+	// 标准 HUFF 头布局（与 kindlegen 产物字节级一致）：
+	//   [0x04] off1 = 24   -> dict1 Big-Endian（256 * 4B）
+	//   [0x08] off2 = 1048 -> dict2 Big-Endian（64 * 4B）
+	//   [0x0C] off3 = 1304 -> dict1 Little-Endian（256 * 4B）
+	//   [0x10] off4 = 2328 -> dict2 Little-Endian（64 * 4B）
+	//   [0x14] 保留 0
+	// 各段数据在下面的循环里就写在这些偏移上，头里的偏移必须与之一一对应；
+	// 一旦整体错位一格，标准解码器读到的 off2 会指向 dict1 数据区，-c2 产物无法解码。
+	binary.BigEndian.PutUint32(huffRec[4:8], huffOff1)
+	binary.BigEndian.PutUint32(huffRec[8:12], huffOff2)
+	binary.BigEndian.PutUint32(huffRec[12:16], huffOff3)
+	binary.BigEndian.PutUint32(huffRec[16:20], huffOff4)
+	binary.BigEndian.PutUint32(huffRec[20:24], 0)
 	for i := 0; i < 256; i++ {
-		binary.BigEndian.PutUint32(huffRec[24+i*4:], dict1[i])
-		binary.LittleEndian.PutUint32(huffRec[1304+i*4:], dict1[i])
+		binary.BigEndian.PutUint32(huffRec[huffOff1+i*4:], dict1[i])
+		binary.LittleEndian.PutUint32(huffRec[huffOff3+i*4:], dict1[i])
 	}
 	for i := 0; i < 64; i++ {
-		binary.BigEndian.PutUint32(huffRec[1048+i*4:], dict2[i])
-		binary.LittleEndian.PutUint32(huffRec[2328+i*4:], dict2[i])
+		binary.BigEndian.PutUint32(huffRec[huffOff2+i*4:], dict2[i])
+		binary.LittleEndian.PutUint32(huffRec[huffOff4+i*4:], dict2[i])
 	}
 	enc.huffRecord = huffRec
 

@@ -15,9 +15,9 @@ type Options struct {
 	Compress int
 }
 
-// ConvertBuiltin 使用纯 Go 内置引擎将 epubPath 转换为同目录同名 .mobi 文件。
-// compress: 0=无压缩, 1=PalmDOC LZ77, 2=HUFF/CDIC。
-func ConvertBuiltin(ctx context.Context, compress int, epubPath string) (string, error) {
+// ConvertContext 使用纯 Go 内置引擎将 epubPath 转换为同目录同名 .mobi 文件，支持通过 ctx 取消。
+// opt.Compress: 0=无压缩(-c0)、1=PalmDOC LZ77(-c1)、2=HUFF/CDIC(-c2)，其余值返回错误。
+func ConvertContext(ctx context.Context, opt Options, epubPath string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -36,15 +36,10 @@ func ConvertBuiltin(ctx context.Context, compress int, epubPath string) (string,
 		return "", err
 	}
 	outPath := mobiPathFor(epubPath)
-	if err := buildMOBIFile(book, flat, compress, outPath); err != nil {
+	if err := buildMOBIFile(ctx, book, flat, opt.Compress, outPath); err != nil {
 		return "", err
 	}
 	return outPath, nil
-}
-
-// ConvertContext 将 epubPath 转换为同目录同名 .mobi，支持通过 ctx 取消。
-func ConvertContext(ctx context.Context, opt Options, epubPath string) (string, error) {
-	return ConvertBuiltin(ctx, opt.Compress, epubPath)
 }
 
 func mobiPathFor(epubPath string) string {

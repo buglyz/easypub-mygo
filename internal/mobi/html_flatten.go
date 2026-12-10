@@ -178,7 +178,13 @@ func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 			if len(loc) >= 4 {
 				idVal := body[loc[2]:loc[3]]
 				if idVal != "" {
-					anchorOffsets[ch.Href+"#"+idVal] = startOff + loc[0]
+					// loc[0] 是 id 属性在标签内的位置，直接用会让 filepos 落在标签中间；
+					// 向前回退到该标签的 '<'，跳转才会命中元素起点。
+					tagStart := strings.LastIndexByte(body[:loc[0]], '<')
+					if tagStart < 0 {
+						continue
+					}
+					anchorOffsets[ch.Href+"#"+idVal] = startOff + tagStart
 				}
 			}
 		}
