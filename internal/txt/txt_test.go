@@ -514,3 +514,44 @@ func chapterTitles(chs []Chapter) []string {
 	}
 	return out
 }
+
+func TestParse_RemoveBlankLineWithAddSpace(t *testing.T) {
+	// 1. 同时开启 RemoveBlankLine 与 AddSpace：先洗掉原文不规则的多余空行，再统一插入 1 个空段。
+	text := "第1章 测试\n　　段落一。\n\n\n\n　　段落二。\n　　段落三。\n\n"
+	chs, err := Parse(text, Options{
+		AutoMark:          true,
+		RemoveBlankLine:   true,
+		AddSpace:          true,
+		AddSpaceCount:     1,
+		ForceEmptyChapter: true,
+	})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(chs) != 1 {
+		t.Fatalf("期望 1 章, 得到 %d", len(chs))
+	}
+	// 3 段正文 + 2 个段间空段 = 5
+	if len(chs[0].Body) != 5 {
+		t.Fatalf("期望 5 段(3正文+2空), 得到 %d: %#v", len(chs[0].Body), chs[0].Body)
+	}
+	if chs[0].Body[1] != "" || chs[0].Body[3] != "" {
+		t.Errorf("段间应为空段: %#v", chs[0].Body)
+	}
+
+	// 2. 原文完全没有空行时，开启 AddSpace 也应在段间插入空段。
+	tight := "第1章 测试\n　　甲。\n　　乙。\n"
+	chs2, err := Parse(tight, Options{
+		AutoMark:          true,
+		RemoveBlankLine:   false,
+		AddSpace:          true,
+		AddSpaceCount:     2,
+		ForceEmptyChapter: true,
+	})
+	if err != nil {
+		t.Fatalf("Parse tight: %v", err)
+	}
+	if len(chs2[0].Body) != 4 || chs2[0].Body[1] != "" || chs2[0].Body[2] != "" {
+		t.Fatalf("无空行原文加 2 空行后期望 4 段, 得到 %#v", chs2[0].Body)
+	}
+}

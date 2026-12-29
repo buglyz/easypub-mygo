@@ -1,20 +1,38 @@
 package mobi
 
 import (
-	"container/heap"
+	"bytes"
+	"context"
 	"encoding/binary"
 	"sort"
 	"unicode/utf8"
 )
 
-// HUFF 记录（2584B）内部各数据段的标准偏移，详见 buildHuffDic 中的说明。
+// HUFF 记录（2584B）内部各数据段的标准偏移，详见 buildHuffDicContext 中的说明。
 const (
-	huffRecordSize = 2584
-	huffOff1       = 24   // dict1 Big-Endian
-	huffOff2       = 1048 // dict2 Big-Endian
-	huffOff3       = 1304 // dict1 Little-Endian
-	huffOff4       = 2328 // dict2 Little-Endian
+	huffRecordSize      = 2584
+	huffOff1            = 24   // dict1 Big-Endian
+	huffOff2            = 1048 // dict2 Big-Endian
+	huffOff3            = 1304 // dict1 Little-Endian
+	huffOff4            = 2328 // dict2 Little-Endian
+	huffMaxBigramKeys   = 16384
 )
+
+type huffCommonTag struct {
+	str string
+	raw []byte
+}
+
+// huffCommonTags 包含 EasyPub 生成的典型 HTML 段落与缩进片段。
+var huffCommonTags = []huffCommonTag{
+	{str: `<p class="a">`, raw: []byte(`<p class="a">`)},
+	{str: "</p>", raw: []byte("</p>")},
+	{str: "<p>", raw: []byte("<p>")},
+	{str: "<br/>", raw: []byte("<br/>")},
+	{str: "<div>", raw: []byte("<div>")},
+	{str: "</div>", raw: []byte("</div>")},
+	{str: "　　", raw: []byte("　　")},
+}
 
 // huffDicEncoder 实现 Amazon Kindle HUFF/CDIC (-c2) 词典哈夫曼压缩。
 type huffDicEncoder struct {
@@ -22,9 +40,10 @@ type huffDicEncoder struct {
 	cdicRecords [][]byte
 
 	// 编码查找表：短语 -> (code, bitLen)
-	phraseMap map[string]huffCode
-	byteCodes [256]huffCode
-	maxPhrase int
+	phraseMap    map[string]huffCode
+	phraseStarts [256]bool // 首字节快速过滤，非短语起始字节 O(1) 跳过 map 查询
+	phraseLens   []int     // 词典中实际出现的短语长度（降序），避免枚举无用长度
+	byteCodes    [256]huffCode
 }
 
 type huffCode struct {
@@ -40,31 +59,64 @@ type huffSymbol struct {
 
 // buildHuffDic 基于输入文本块统计词频，构建标准 Kindle HUFF (2584B) + CDIC 记录与编码表。
 func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
-	// 1. 统计单字节频次 + 高频中文单字/双字/常用 HTML 标签短语
-	byteFreq := make([]int, 256)
-	phraseFreq := make(map[string]int, 1024)
+	return buildHuffDicContext(context.Background(), chunks)
+}
+
+// buildHuffDicContext 同 buildHuffDic，支持通过 ctx 在统计阶段响应取消。
+func buildHuffDicContext(ctx context.Context, chunks [][]byte) (*huffDicEncoder, error) {
+	// 1. 统计单字节频次 + 常见 HTML 标签 + 高频多字节单字/中文双字词（用 rune/uint64 键避免扫描期 string 分配）
+	var byteFreq [256]int
+	tagFreq := make([]int, len(huffCommonTags))
+	runeFreq := make(map[rune]int, 2048)
+	bigramFreq := make(map[uint64]int, 4096)
 
 	for _, ch := range chunks {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		for _, b := range ch {
 			byteFreq[b]++
 		}
-		collectCandidatePhrases(ch, phraseFreq)
+		collectCandidatePhrases(ch, tagFreq, runeFreq, bigramFreq)
 	}
 
-	// 选出收益最高的前 256 个多字节短语（主要为高频 3 字节汉字、6 字节中文词与常见 HTML 标签）
+	// 选出收益最高的前 256 个多字节短语（高频标签、常用汉字与双字中文词）
 	type cand struct {
 		text  string
 		score int
 		freq  int
 	}
-	cands := make([]cand, 0, len(phraseFreq))
-	for s, f := range phraseFreq {
+	cands := make([]cand, 0, len(huffCommonTags)+len(runeFreq)+256)
+	for i, f := range tagFreq {
+		if f >= 4 {
+			t := huffCommonTags[i].str
+			cands = append(cands, cand{text: t, score: f * (len(t) - 1), freq: f})
+		}
+	}
+	var utfBuf [8]byte
+	for r, f := range runeFreq {
 		if f < 4 {
 			continue
 		}
-		score := f * (len(s) - 1)
-		cands = append(cands, cand{text: s, score: score, freq: f})
+		sz := utf8.EncodeRune(utfBuf[:], r)
+		if sz >= 2 {
+			cands = append(cands, cand{text: string(utfBuf[:sz]), score: f * (sz - 1), freq: f})
+		}
 	}
+	for k, f := range bigramFreq {
+		if f < 6 {
+			continue
+		}
+		r1 := rune(k >> 32)
+		r2 := rune(k & 0xFFFFFFFF)
+		n1 := utf8.EncodeRune(utfBuf[:], r1)
+		n2 := utf8.EncodeRune(utfBuf[n1:], r2)
+		sz := n1 + n2
+		cands = append(cands, cand{text: string(utfBuf[:sz]), score: f * (sz - 1), freq: f})
+	}
+
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].score != cands[j].score {
 			return cands[i].score > cands[j].score
@@ -77,7 +129,6 @@ func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
 	}
 
 	// 2. 组装完整符号集：256 个单字节（保证任意字节流 100% 可编码）+ 精选高频短语
-	// 总计 256..512 个符号，最大码长严格 <= 24 位（远低于 Kindle 32-bit 限制）且全 0 码长 >= 8 位。
 	symbols := make([]huffSymbol, 0, 256+len(cands))
 	for b := 0; b < 256; b++ {
 		f := byteFreq[b]
@@ -86,18 +137,13 @@ func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
 		}
 		symbols = append(symbols, huffSymbol{text: string([]byte{byte(b)}), freq: f})
 	}
-	maxPhraseLen := 1
 	for _, c := range cands {
-		if len(c.text) > maxPhraseLen {
-			maxPhraseLen = len(c.text)
-		}
 		symbols = append(symbols, huffSymbol{text: c.text, freq: c.freq})
 	}
 
 	// 3. 构建长度受限（<= 24 bit）的规范 Huffman 码长
 	assignBoundedCodeLengths(symbols, 24)
 
-	// 按码长升序排列，同码长按词典序稳定排序
 	sort.Slice(symbols, func(i, j int) bool {
 		if symbols[i].bitLen != symbols[j].bitLen {
 			return symbols[i].bitLen < symbols[j].bitLen
@@ -115,9 +161,9 @@ func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
 	var baseMaxUnshifted [33]uint32
 
 	enc := &huffDicEncoder{
-		phraseMap: make(map[string]huffCode, len(symbols)),
-		maxPhrase: maxPhraseLen,
+		phraseMap: make(map[string]huffCode, len(cands)),
 	}
+	lenSet := make(map[int]struct{}, 8)
 
 	prevMin := uint32(1)
 	symIdx := 0
@@ -142,11 +188,20 @@ func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
 				enc.byteCodes[sym.text[0]] = hc
 			} else {
 				enc.phraseMap[sym.text] = hc
+				enc.phraseStarts[sym.text[0]] = true
+				lenSet[len(sym.text)] = struct{}{}
 			}
 		}
 		prevMin = minRaw
 		symIdx += cnt
 	}
+	enc.phraseLens = make([]int, 0, len(lenSet))
+	for l := range lenSet {
+		enc.phraseLens = append(enc.phraseLens, l)
+	}
+	sort.Slice(enc.phraseLens, func(i, j int) bool {
+		return enc.phraseLens[i] > enc.phraseLens[j]
+	})
 
 	// 5. 构建 2584 字节 HUFF 记录（前段 Big-Endian，后段 Little-Endian）
 	var dict1 [256]uint32
@@ -173,7 +228,6 @@ func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
 			}
 		}
 		if !matchedShort {
-			// 码长 > 8：取最小可能码长（通常为 9）
 			firstLong := 9
 			for firstLong <= 32 && countByLen[firstLong] == 0 {
 				firstLong++
@@ -184,14 +238,6 @@ func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
 
 	huffRec := make([]byte, huffRecordSize)
 	copy(huffRec[0:4], "HUFF")
-	// 标准 HUFF 头布局（与 kindlegen 产物字节级一致）：
-	//   [0x04] off1 = 24   -> dict1 Big-Endian（256 * 4B）
-	//   [0x08] off2 = 1048 -> dict2 Big-Endian（64 * 4B）
-	//   [0x0C] off3 = 1304 -> dict1 Little-Endian（256 * 4B）
-	//   [0x10] off4 = 2328 -> dict2 Little-Endian（64 * 4B）
-	//   [0x14] 保留 0
-	// 各段数据在下面的循环里就写在这些偏移上，头里的偏移必须与之一一对应；
-	// 一旦整体错位一格，标准解码器读到的 off2 会指向 dict1 数据区，-c2 产物无法解码。
 	binary.BigEndian.PutUint32(huffRec[4:8], huffOff1)
 	binary.BigEndian.PutUint32(huffRec[8:12], huffOff2)
 	binary.BigEndian.PutUint32(huffRec[12:16], huffOff3)
@@ -242,7 +288,7 @@ func buildHuffDic(chunks [][]byte) (*huffDicEncoder, error) {
 	return enc, nil
 }
 
-// compressChunk 使用已构建的 HUFF/CDIC 码表压缩单个文本块。
+// compressChunk 使用已构建的 HUFF/CDIC 码表压缩单个文本块（并发安全，只读访问编码表）。
 func (e *huffDicEncoder) compressChunk(src []byte) []byte {
 	out := make([]byte, 0, len(src))
 	var bitBuf uint64
@@ -260,16 +306,18 @@ func (e *huffDicEncoder) compressChunk(src []byte) []byte {
 	n := len(src)
 	for i := 0; i < n; {
 		matched := false
-		maxL := e.maxPhrase
-		if n-i < maxL {
-			maxL = n - i
-		}
-		for l := maxL; l >= 2; l-- {
-			if hc, ok := e.phraseMap[string(src[i:i+l])]; ok {
-				emit(hc)
-				i += l
-				matched = true
-				break
+		if e.phraseStarts[src[i]] {
+			rem := n - i
+			for _, l := range e.phraseLens {
+				if l > rem {
+					continue
+				}
+				if hc, ok := e.phraseMap[string(src[i:i+l])]; ok {
+					emit(hc)
+					i += l
+					matched = true
+					break
+				}
 			}
 		}
 		if !matched {
@@ -283,129 +331,50 @@ func (e *huffDicEncoder) compressChunk(src []byte) []byte {
 	return out
 }
 
-func collectCandidatePhrases(ch []byte, freq map[string]int) {
-	// 1. 常见 HTML 标签片段
-	commonTags := []string{"<p>", "</p>", "<br/>", "<div>", "</div>", "　　"}
-	for _, t := range commonTags {
-		tb := []byte(t)
-		for i := 0; i+len(tb) <= len(ch); i++ {
-			if string(ch[i:i+len(tb)]) == t {
-				freq[t]++
-				i += len(tb) - 1
+func collectCandidatePhrases(ch []byte, tagFreq []int, runeFreq map[rune]int, bigramFreq map[uint64]int) {
+	// 1. 使用 bytes.Index 零分配统计常见 HTML 标签片段
+	for idx, t := range huffCommonTags {
+		tb := t.raw
+		pos := 0
+		for pos+len(tb) <= len(ch) {
+			off := bytes.Index(ch[pos:], tb)
+			if off < 0 {
+				break
 			}
+			tagFreq[idx]++
+			pos += off + len(tb)
 		}
 	}
-	// 2. 高频 UTF-8 多字节字符（如常用汉字，每个 3 字节）
+	// 2. 单趟统计高频多字节字符及相邻中文双字词（零 string 堆分配）
+	var prevHan rune
 	for i := 0; i < len(ch); {
 		if ch[i] < 0x80 {
+			prevHan = 0
 			i++
 			continue
 		}
-		_, sz := utf8.DecodeRune(ch[i:])
-		if sz >= 2 && i+sz <= len(ch) {
-			freq[string(ch[i:i+sz])]++
+		r, sz := utf8.DecodeRune(ch[i:])
+		if sz >= 2 && r != utf8.RuneError && i+sz <= len(ch) {
+			runeFreq[r]++
+			if isCJKBasic(r) {
+				if prevHan != 0 {
+					key := (uint64(prevHan) << 32) | uint64(r)
+					if _, exists := bigramFreq[key]; exists || len(bigramFreq) < huffMaxBigramKeys {
+						bigramFreq[key]++
+					}
+				}
+				prevHan = r
+			} else {
+				prevHan = 0
+			}
 			i += sz
 		} else {
+			prevHan = 0
 			i++
 		}
 	}
 }
 
-type huffNode struct {
-	freq  int
-	sym   int
-	left  *huffNode
-	right *huffNode
-}
-
-type huffHeap []*huffNode
-
-func (h huffHeap) Len() int           { return len(h) }
-func (h huffHeap) Less(i, j int) bool { return h[i].freq < h[j].freq }
-func (h huffHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *huffHeap) Push(x any)        { *h = append(*h, x.(*huffNode)) }
-func (h *huffHeap) Pop() any {
-	old := *h
-	n := len(old)
-	item := old[n-1]
-	*h = old[:n-1]
-	return item
-}
-
-// assignBoundedCodeLengths 构建 Huffman 树并确保最大码长不超过 maxBits（Kraft 不等式严格平衡）。
-func assignBoundedCodeLengths(symbols []huffSymbol, maxBits int) {
-	h := make(huffHeap, len(symbols))
-	for i, s := range symbols {
-		h[i] = &huffNode{freq: s.freq, sym: i}
-	}
-	heap.Init(&h)
-	for h.Len() > 1 {
-		a := heap.Pop(&h).(*huffNode)
-		b := heap.Pop(&h).(*huffNode)
-		heap.Push(&h, &huffNode{freq: a.freq + b.freq, sym: -1, left: a, right: b})
-	}
-	var walk func(n *huffNode, depth int)
-	walk = func(n *huffNode, depth int) {
-		if n.sym >= 0 {
-			if depth == 0 {
-				depth = 1
-			}
-			symbols[n.sym].bitLen = depth
-			return
-		}
-		walk(n.left, depth+1)
-		walk(n.right, depth+1)
-	}
-	walk(h[0], 0)
-
-	// 若出现超过 maxBits 的极端长尾，采用标准 Kraft 重平衡压回 maxBits 以内
-	exceed := false
-	for _, s := range symbols {
-		if s.bitLen > maxBits {
-			exceed = true
-			break
-		}
-	}
-	if !exceed {
-		return
-	}
-
-	// 按原始深度降序排列便于调整
-	order := make([]int, len(symbols))
-	for i := range order {
-		order[i] = i
-	}
-	sort.Slice(order, func(i, j int) bool {
-		return symbols[order[i]].bitLen > symbols[order[j]].bitLen
-	})
-
-	kraftLimit := uint64(1) << maxBits
-	var kraft uint64
-	for _, idx := range order {
-		if symbols[idx].bitLen > maxBits {
-			symbols[idx].bitLen = maxBits
-		}
-		kraft += uint64(1) << (maxBits - symbols[idx].bitLen)
-	}
-	for kraft > kraftLimit {
-		for i := len(order) - 1; i >= 0 && kraft > kraftLimit; i-- {
-			idx := order[i]
-			if symbols[idx].bitLen < maxBits {
-				kraft -= uint64(1) << (maxBits - symbols[idx].bitLen)
-				symbols[idx].bitLen++
-				kraft += uint64(1) << (maxBits - symbols[idx].bitLen)
-			}
-		}
-	}
-	for kraft < kraftLimit {
-		for _, idx := range order {
-			if symbols[idx].bitLen > 1 {
-				add := uint64(1) << (maxBits - symbols[idx].bitLen)
-				if kraft+add <= kraftLimit {
-					symbols[idx].bitLen--
-					kraft += add
-				}
-			}
-		}
-	}
+func isCJKBasic(r rune) bool {
+	return r >= 0x4E00 && r <= 0x9FFF
 }

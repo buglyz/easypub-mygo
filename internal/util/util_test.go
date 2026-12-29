@@ -306,3 +306,45 @@ func TestDetectAndDecodeTolerant_LossyOnBadBytes(t *testing.T) {
 		t.Errorf("纯垃圾字节: err=%v lossy=%v", err, lossy)
 	}
 }
+
+func TestDetectAndDecode_LargeSampledGBKAndBig5(t *testing.T) {
+	// 构造 >128KB 的大文本以触发采样打分路径（> detectSampleBytes=64KB）。
+	gbkText := strings.Repeat("第一章 初遇\n　　深秋的细雨落了整整一夜，青石板泛着温润的微光。\n", 2000)
+	gbkBytes := encodeWith(t, gbkText, simplifiedchinese.GBK)
+	if len(gbkBytes) <= detectSampleBytes {
+		t.Fatalf("测试样本过小: %d", len(gbkBytes))
+	}
+	got, enc, err := DetectAndDecode(gbkBytes)
+	if err != nil || enc != "GBK" || got != gbkText {
+		t.Fatalf("大文件 GBK 探测失败: enc=%s err=%v equal=%v", enc, err, got == gbkText)
+	}
+
+	big5Text := strings.Repeat("第一章 初遇\n　　深秋的細雨落了整整一夜，臺灣臺北的青石板泛著溫潤的微光。\n", 2000)
+	big5Bytes := encodeWith(t, big5Text, traditionalchinese.Big5)
+	gotB, encB, errB := DetectAndDecode(big5Bytes)
+	if errB != nil || encB != "Big5" || gotB != big5Text {
+		t.Fatalf("大文件 Big5 探测失败: enc=%s err=%v equal=%v", encB, errB, gotB == big5Text)
+	}
+}
+
+func TestDetectAndDecodeTolerant_NoBOMUTF8WithBadByte(t *testing.T) {
+	// 无 BOM UTF-8 文本仅混入一个非法字节 0xFF，容错路径必须识别为 UTF-8 而不是按 GBK 整本乱码。
+	prefix := []byte(strings.Repeat("第一章 开端\n　　这是一段正常的简体中文小说正文内容。\n", 20))
+	suffix := []byte("　　末尾依然是正常的中文段落。\n")
+	raw := append(append([]byte{}, prefix...), 0xFF)
+	raw = append(raw, suffix...)
+
+	text, enc, lossy, err := DetectAndDecodeTolerant(raw)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if !lossy {
+		t.Errorf("含 0xFF 应标记 lossy=true")
+	}
+	if enc != "UTF-8" {
+		t.Fatalf("无 BOM 脏 UTF-8 应识别为 UTF-8, 实际=%q", enc)
+	}
+	if !strings.Contains(text, "简体中文小说正文内容") || !strings.Contains(text, "末尾依然是正常的中文段落") {
+		t.Errorf("有效正文被破坏: %q", text[:min(len(text), 120)])
+	}
+}

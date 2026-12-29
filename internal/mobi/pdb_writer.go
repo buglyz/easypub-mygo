@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"image"
+	"math"
 	"strings"
 	"time"
 )
@@ -27,7 +28,13 @@ type exthEntry struct {
 // ctx 用于在分块压缩与图片转码这两个耗时阶段响应取消。
 func buildMOBIFile(ctx context.Context, book *epubBook, flat *flattenedBook, compress int, outPath string) error {
 	// 1. 按 4096 字节对齐 UTF-8 字符边界切分 HTML 正文
+	if uint64(len(flat.HTML)) > math.MaxUint32 {
+		return fmt.Errorf("MOBI 正文体积过大 (%d 字节)，超过格式上限", len(flat.HTML))
+	}
 	rawChunks := splitUTF8Chunks(flat.HTML, palmDOCRecordSize)
+	if len(rawChunks) > math.MaxUint16 {
+		return fmt.Errorf("MOBI 文本分块数 %d 超过 PalmDOC uint16 上限 (%d)", len(rawChunks), math.MaxUint16)
+	}
 	textLen := uint32(len(flat.HTML))
 
 	var compType uint16
@@ -43,25 +50,20 @@ func buildMOBIFile(ctx context.Context, book *epubBook, flat *flattenedBook, com
 		textRecords = rawChunks
 	case 1:
 		compType = mobiCompPalmDOC
-		textRecords = make([][]byte, len(rawChunks))
-		for i, ch := range rawChunks {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			textRecords[i] = compressPalmDOC(ch)
+		var err error
+		textRecords, err = compressChunksParallel(ctx, rawChunks, compressPalmDOC)
+		if err != nil {
+			return err
 		}
 	case 2:
-		enc, err := buildHuffDic(rawChunks)
+		enc, err := buildHuffDicContext(ctx, rawChunks)
 		if err != nil {
 			return fmt.Errorf("构建 HUFF/CDIC 词典失败: %w", err)
 		}
 		compType = mobiCompHuffDic
-		textRecords = make([][]byte, len(rawChunks))
-		for i, ch := range rawChunks {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			textRecords[i] = enc.compressChunk(ch)
+		textRecords, err = compressChunksParallel(ctx, rawChunks, enc.compressChunk)
+		if err != nil {
+			return err
 		}
 		huffRecords = make([][]byte, 0, 1+len(enc.cdicRecords))
 		huffRecords = append(huffRecords, enc.huffRecord)
@@ -254,7 +256,7 @@ func buildMOBIFile(ctx context.Context, book *epubBook, flat *flattenedBook, com
 	copy(rec0[16+mobiHdrLen:], exthBlock)
 	copy(rec0[fullNameOff:], fullNameBytes)
 
-	// 7. 组装全部 PalmDB 记录
+	// 7. 组装全部 PalmDB 记录并流式原子落盘
 	allRecords := make([][]byte, 0, int(nextIdx)+1)
 	allRecords = append(allRecords, rec0)
 	allRecords = append(allRecords, textRecords...)
@@ -265,8 +267,7 @@ func buildMOBIFile(ctx context.Context, book *epubBook, flat *flattenedBook, com
 	allRecords = append(allRecords, buildFCISRecord(textLen))
 	allRecords = append(allRecords, []byte{0xE9, 0x8E, 0x0D, 0x0A}) // EOF
 
-	pdbBytes := encodePalmDB(sanitizePDBName(book.Title), allRecords)
-	return writeFileAtomic(outPath, pdbBytes)
+	return writePalmDBAtomic(outPath, sanitizePDBName(book.Title), allRecords)
 }
 
 func encodeEXTH(entries []exthEntry) []byte {
@@ -318,40 +319,6 @@ func buildFCISRecord(textLen uint32) []byte {
 	binary.BigEndian.PutUint16(rec[44:46], 1)
 	binary.BigEndian.PutUint16(rec[46:48], 1)
 	return rec
-}
-
-func encodePalmDB(name string, records [][]byte) []byte {
-	now := uint32(time.Now().Unix())
-	hdrSize := 78 + len(records)*8 + 2
-	totalSize := hdrSize
-	for _, r := range records {
-		totalSize += len(r)
-	}
-
-	out := make([]byte, totalSize)
-	copy(out[0:31], name)
-	binary.BigEndian.PutUint16(out[32:34], 0) // attributes
-	binary.BigEndian.PutUint16(out[34:36], 0) // version
-	binary.BigEndian.PutUint32(out[36:40], now)
-	binary.BigEndian.PutUint32(out[40:44], now)
-	copy(out[60:64], "BOOK")
-	copy(out[64:68], "MOBI")
-	binary.BigEndian.PutUint32(out[68:72], uint32(len(records)*2))
-	binary.BigEndian.PutUint16(out[76:78], uint16(len(records)))
-
-	curOff := hdrSize
-	for i, r := range records {
-		entry := 78 + i*8
-		binary.BigEndian.PutUint32(out[entry:entry+4], uint32(curOff))
-		out[entry+4] = 0
-		uid := uint32(i * 2)
-		out[entry+5] = byte(uid >> 16)
-		out[entry+6] = byte(uid >> 8)
-		out[entry+7] = byte(uid)
-		copy(out[curOff:], r)
-		curOff += len(r)
-	}
-	return out
 }
 
 func sanitizePDBName(title string) string {

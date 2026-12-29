@@ -177,6 +177,7 @@ func Parse(text string, opt Options) ([]Chapter, error) {
 
 // assembleBody 把 lines[start:end] 收尾剪掉空行后，按段组装。
 // 每个 <p> 对应一行(或合并连续非空行)。
+// RemoveBlankLine 负责过滤原文空行；AddSpace 保证非空段之间插入空段（即使同时开启 RemoveBlankLine 或原文无空行）。
 // 返回 []string{} 而非 nil 以保持空集合语义一致(避免下游 JSON 序列化或 len 比较出现 null/[] 漂移)。
 func assembleBody(lines []string, start, end int, opt Options) []string {
 	if start < 0 {
@@ -189,6 +190,11 @@ func assembleBody(lines []string, start, end int, opt Options) []string {
 	if start >= end {
 		return body
 	}
+	addCount := opt.AddSpaceCount
+	if addCount <= 0 {
+		addCount = 1
+	}
+	pendingBlanks := 0
 	for i := start; i < end; i++ {
 		line := strings.TrimRight(lines[i], "\r")
 		trimmed := strings.TrimSpace(line)
@@ -196,22 +202,30 @@ func assembleBody(lines []string, start, end int, opt Options) []string {
 			if opt.RemoveBlankLine {
 				continue
 			}
-			if opt.AddSpace && len(body) > 0 {
-				addCount := opt.AddSpaceCount
-				if addCount <= 0 {
-					addCount = 1
-				}
-				for j := 0; j < addCount; j++ {
+			if len(body) == 0 {
+				if !opt.AddSpace {
 					body = append(body, "")
 				}
 				continue
 			}
-			body = append(body, "")
+			pendingBlanks++
 			continue
 		}
+		if len(body) > 0 {
+			blanks := pendingBlanks
+			if opt.AddSpace {
+				if opt.RemoveBlankLine || blanks < addCount {
+					blanks = addCount
+				}
+			}
+			for j := 0; j < blanks; j++ {
+				body = append(body, "")
+			}
+		}
 		body = append(body, util.EscapeText(line))
+		pendingBlanks = 0
 	}
-	// 去掉末尾空段。
+	// 去掉末尾空段（如全为空行时）。
 	for len(body) > 0 && strings.TrimSpace(body[len(body)-1]) == "" {
 		body = body[:len(body)-1]
 	}

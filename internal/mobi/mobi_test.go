@@ -845,3 +845,102 @@ func verifyMOBIStructure(t *testing.T, data []byte, mode int) {
 		t.Errorf("mode=%d EXTH 202=%d, 期望 1", mode, got)
 	}
 }
+
+func TestPalmDOCRoundTrip_LargeOverHashWindow(t *testing.T) {
+	// 构造 >12KB、含大量非重复中文与随机变化偏移的文本，覆盖环形哈希表（4096）覆写与 2047 窗口边界。
+	var sb strings.Builder
+	for i := 0; i < 320; i++ {
+		sb.WriteString(fmt.Sprintf(`<p class="a">第%04d段：长安城外秋风起，青石巷口灯火明灭，编号#%d-%x。</p>`+"\n", i, i*37, i*997))
+	}
+	raw := []byte(sb.String())
+	if len(raw) <= 8192 {
+		t.Fatalf("测试数据长度过短: %d", len(raw))
+	}
+	comp := compressPalmDOC(raw)
+	dec, err := decompressPalmDOC(comp)
+	if err != nil {
+		t.Fatalf("decompressPalmDOC: %v", err)
+	}
+	if !bytes.Equal(raw, dec) {
+		t.Fatalf("解压结果不一致: got=%d want=%d", len(dec), len(raw))
+	}
+	if len(comp) >= len(raw) {
+		t.Errorf("PalmDOC 压缩无收益: comp=%d raw=%d", len(comp), len(raw))
+	}
+}
+
+func TestHuffDicCapturesParagraphTagAndBigrams(t *testing.T) {
+	var buf bytes.Buffer
+	for b := 0; b < 256; b++ {
+		buf.WriteByte(byte(b))
+	}
+	buf.WriteString(strings.Repeat(`<p class="a">　　长街细雨落了整夜，说道青石板微光，知道归途未远。</p>`+"\n", 120))
+	chunks := splitUTF8Chunks(buf.Bytes(), palmDOCRecordSize)
+	enc, err := buildHuffDic(chunks)
+	if err != nil {
+		t.Fatalf("buildHuffDic: %v", err)
+	}
+	if _, ok := enc.phraseMap[`<p class="a">`]; !ok {
+		t.Errorf("HUFF 词典未收录高频段落标签 <p class=\"a\">")
+	}
+	hasBigram := false
+	for k := range enc.phraseMap {
+		if len(k) == 6 && utf8.RuneCountInString(k) == 2 {
+			hasBigram = true
+			break
+		}
+	}
+	if !hasBigram {
+		t.Errorf("HUFF 词典未收录高频中文双字词")
+	}
+	oracle, err := newHuffOracle(enc.huffRecord, enc.cdicRecords)
+	if err != nil {
+		t.Fatalf("newHuffOracle: %v", err)
+	}
+	for i, ch := range chunks {
+		dec, err := oracle.unpack(enc.compressChunk(ch))
+		if err != nil || !bytes.Equal(ch, dec) {
+			t.Fatalf("chunk[%d] 解码校验失败: err=%v", i, err)
+		}
+	}
+}
+
+func TestFlattenBook_FileposInPlaceAccuracy(t *testing.T) {
+	book := &epubBook{
+		Title:   "链接回填校验",
+		TOCHref: "book-toc.html",
+		Spine: []epubChapter{
+			{Href: "book-toc.html", HTML: `<html><body><a href="chapter1.html">一</a><a href="chapter2.html#s2">二</a></body></html>`},
+			{Href: "chapter1.html", HTML: `<html><body><h2>第一章</h2><p>正文一</p></body></html>`},
+			{Href: "chapter2.html", HTML: `<html><body><h2>第二章</h2><p id="s2">锚点段</p></body></html>`},
+		},
+		Images: map[string][]byte{},
+	}
+	flat := flattenBookToMOBIHTML(book)
+	htmlStr := string(flat.HTML)
+	if strings.Contains(htmlStr, fileposPlaceholder) {
+		t.Fatalf("存在未回填的 filepos 占位符: %s", htmlStr)
+	}
+	reFP := regexp.MustCompile(`filepos=(\d{10})`)
+	matches := reFP.FindAllStringSubmatch(htmlStr, -1)
+	if len(matches) < 4 {
+		t.Fatalf("期望至少 4 个 filepos（2 guide + 2 toc）, 得到 %d", len(matches))
+	}
+	// 最后两个 filepos 分别指向 chapter1.html 起点与 chapter2.html#s2 起点
+	off1, _ := strconv.Atoi(matches[len(matches)-2][1])
+	off2, _ := strconv.Atoi(matches[len(matches)-1][1])
+	if !strings.HasPrefix(htmlStr[off1:], "<h2>第一章</h2>") {
+		t.Errorf("chapter1 filepos=%d 指向错误: %q", off1, htmlStr[off1:min(len(htmlStr), off1+24)])
+	}
+	if !strings.HasPrefix(htmlStr[off2:], `<p id="s2">`) {
+		t.Errorf("chapter2#s2 filepos=%d 指向错误: %q", off2, htmlStr[off2:min(len(htmlStr), off2+24)])
+	}
+}
+
+func TestWritePalmDBAtomicRejectsRecordCountOverflow(t *testing.T) {
+	recs := make([][]byte, 0x10000)
+	err := writePalmDBAtomic(filepath.Join(t.TempDir(), "overflow.mobi"), "Test", recs)
+	if err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("超过 uint16 记录上限应报错, got: %v", err)
+	}
+}

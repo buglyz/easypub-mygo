@@ -1,6 +1,7 @@
 package mobi
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"regexp"
@@ -23,8 +24,9 @@ type ncxIndexEntry struct {
 	Depth  int
 }
 
+const fileposPlaceholder = "filepos=0000000000" // 固定 18 字节，便于原地回填
+
 var (
-	reBodyExtract = regexp.MustCompile(`(?is)<body[^>]*>(.*?)</body>`)
 	reImgTag      = regexp.MustCompile(`(?is)<img\b[^>]*>`)
 	reSrcAttr     = regexp.MustCompile(`(?is)\bsrc\s*=\s*["']([^"']+)["']`)
 	reAnchorHref  = regexp.MustCompile(`(?is)<a\b([^>]*?)\bhref\s*=\s*["']([^"']+)["']([^>]*)>`)
@@ -33,7 +35,7 @@ var (
 	reIDAttr      = regexp.MustCompile(`(?is)\bid\s*=\s*["']([^"']+)["']`)
 )
 
-// flattenBookToMOBIHTML 将 EPUB 的多章 XHTML 合并为标准 MOBI6 HTML，并完成 10 位 filepos 回填。
+// flattenBookToMOBIHTML 将 EPUB 的多章 XHTML 合并为标准 MOBI6 HTML，并完成 10 位 filepos 原地回填。
 func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 	// 1. 确定图片资源顺序：封面图固定在索引 0（对应 recindex="00001"）
 	imgIndex := make(map[string]int) // href -> 1-based recindex
@@ -73,23 +75,15 @@ func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 		return idx
 	}
 
-	// 2. 第一遍拼装：用固定宽度 10 位占位符（__FP:XXXXXXXXXX__ 长度正好匹配 filepos=0000000000）
-	// 使得第二遍原位字节替换时，所有后续偏移量完全不变！
+	// 2. 第一遍拼装：写入严格 18 字节的占位符并记录精确字节偏移，
+	// 拼装完成后直接按偏移原地覆写，避免 strings.NewReplacer 扫描整本 HTML。
 	type pendingLink struct {
-		placeholder string
-		targetHref  string
+		offset     int
+		targetHref string
 	}
 	var links []pendingLink
-	placeholderSeq := 0
-	makePlaceholder := func(target string) string {
-		placeholderSeq++
-		// 必须严格 18 字节：与 `filepos=0000000000`（18 字节）等长！
-		ph := fmt.Sprintf("filepos=P%09d", placeholderSeq)
-		links = append(links, pendingLink{placeholder: ph, targetHref: target})
-		return ph
-	}
 
-	// 预先决定 guide 中 toc / text 占位符
+	// 预先决定 guide 中 toc / text 目标
 	tocTarget := book.TOCHref
 	if tocTarget == "" {
 		for _, ch := range book.Spine {
@@ -112,21 +106,24 @@ func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 		textTarget = book.Spine[0].Href
 	}
 
-	var sb strings.Builder
-	sb.WriteString("<html><head>")
-	sb.WriteString("<guide>")
-	tocPH := ""
-	if tocTarget != "" {
-		tocPH = makePlaceholder(tocTarget)
-		sb.WriteString(`<reference title="Table Of Contents" type="toc" `)
-		sb.WriteString(tocPH)
-		sb.WriteString(` />`)
+	estSize := 256
+	for _, ch := range book.Spine {
+		estSize += len(ch.HTML)
 	}
-	textPH := makePlaceholder(textTarget)
-	sb.WriteString(`<reference title="Beginning" type="text" `)
-	sb.WriteString(textPH)
-	sb.WriteString(` />`)
-	sb.WriteString("</guide></head><body>")
+	var buf bytes.Buffer
+	buf.Grow(estSize)
+
+	buf.WriteString("<html><head><guide>")
+	if tocTarget != "" {
+		buf.WriteString(`<reference title="Table Of Contents" type="toc" `)
+		links = append(links, pendingLink{offset: buf.Len(), targetHref: tocTarget})
+		buf.WriteString(fileposPlaceholder)
+		buf.WriteString(` />`)
+	}
+	buf.WriteString(`<reference title="Beginning" type="text" `)
+	links = append(links, pendingLink{offset: buf.Len(), targetHref: textTarget})
+	buf.WriteString(fileposPlaceholder)
+	buf.WriteString(` /></guide></head><body>`)
 
 	chapterOffsets := make(map[string]int, len(book.Spine))
 	chapterEnds := make(map[string]int, len(book.Spine))
@@ -134,69 +131,93 @@ func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 
 	for i, ch := range book.Spine {
 		if i > 0 {
-			sb.WriteString("<mbp:pagebreak/>")
+			buf.WriteString("<mbp:pagebreak/>")
 		}
-		startOff := sb.Len()
+		startOff := buf.Len()
 		chapterOffsets[ch.Href] = startOff
 
 		body := extractBodyHTML(ch.HTML)
-		body = reScriptStyle.ReplaceAllString(body, "")
-		body = reHTMLComment.ReplaceAllString(body, "")
+		if strings.Contains(body, "<script") || strings.Contains(body, "<style") ||
+			strings.Contains(body, "<SCRIPT") || strings.Contains(body, "<STYLE") {
+			body = reScriptStyle.ReplaceAllString(body, "")
+		}
+		if strings.Contains(body, "<!--") {
+			body = reHTMLComment.ReplaceAllString(body, "")
+		}
 
 		// 替换图片标签为 MOBI recindex
-		body = reImgTag.ReplaceAllStringFunc(body, func(tag string) string {
-			m := reSrcAttr.FindStringSubmatch(tag)
-			if len(m) < 2 {
-				return ""
-			}
-			recIdx := registerImage(ch.Href, m[1])
-			if recIdx <= 0 {
-				return ""
-			}
-			return fmt.Sprintf(`<img recindex="%05d" align="baseline"/>`, recIdx)
-		})
+		if strings.Contains(body, "<img") || strings.Contains(body, "<IMG") {
+			body = reImgTag.ReplaceAllStringFunc(body, func(tag string) string {
+				m := reSrcAttr.FindStringSubmatch(tag)
+				if len(m) < 2 {
+					return ""
+				}
+				recIdx := registerImage(ch.Href, m[1])
+				if recIdx <= 0 {
+					return ""
+				}
+				return fmt.Sprintf(`<img recindex="%05d" align="baseline"/>`, recIdx)
+			})
+		}
 
-		// 替换内部链接 href 为等长 filepos 占位符
-		chDir := path.Dir(ch.Href)
-		body = reAnchorHref.ReplaceAllStringFunc(body, func(tag string) string {
-			m := reAnchorHref.FindStringSubmatch(tag)
-			if len(m) < 4 {
-				return tag
+		// 替换内部链接 href 为固定 18 字节占位符，单遍遍历并精确记录偏移
+		if strings.Contains(body, "<a") || strings.Contains(body, "<A") {
+			if matches := reAnchorHref.FindAllStringSubmatchIndex(body, -1); len(matches) > 0 {
+				chDir := path.Dir(ch.Href)
+				var rewritten bytes.Buffer
+				rewritten.Grow(len(body) + len(matches)*16)
+				last := 0
+				for _, m := range matches {
+					rewritten.WriteString(body[last:m[0]])
+					href := strings.TrimSpace(body[m[4]:m[5]])
+					low := strings.ToLower(href)
+					if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "mailto:") {
+						rewritten.WriteString(body[m[0]:m[1]])
+					} else {
+						target := resolveInternalHref(chDir, ch.Href, href)
+						rewritten.WriteString("<a")
+						rewritten.WriteString(body[m[2]:m[3]])
+						rewritten.WriteByte(' ')
+						links = append(links, pendingLink{
+							offset:     startOff + rewritten.Len(),
+							targetHref: target,
+						})
+						rewritten.WriteString(fileposPlaceholder)
+						rewritten.WriteString(body[m[6]:m[7]])
+						rewritten.WriteByte('>')
+					}
+					last = m[1]
+				}
+				rewritten.WriteString(body[last:])
+				body = rewritten.String()
 			}
-			href := strings.TrimSpace(m[2])
-			low := strings.ToLower(href)
-			if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "mailto:") {
-				return tag
-			}
-			target := resolveInternalHref(chDir, ch.Href, href)
-			ph := makePlaceholder(target)
-			return fmt.Sprintf(`<a%s %s%s>`, m[1], ph, m[3])
-		})
+		}
 
 		// 记录本章节内所有带 id="..." 元素的精确字节偏移（用于 href="#frag" 跳转）
-		for _, loc := range reIDAttr.FindAllStringSubmatchIndex(body, -1) {
-			if len(loc) >= 4 {
-				idVal := body[loc[2]:loc[3]]
-				if idVal != "" {
-					// loc[0] 是 id 属性在标签内的位置，直接用会让 filepos 落在标签中间；
-					// 向前回退到该标签的 '<'，跳转才会命中元素起点。
-					tagStart := strings.LastIndexByte(body[:loc[0]], '<')
-					if tagStart < 0 {
-						continue
+		if strings.Contains(body, "id=") || strings.Contains(body, "ID=") {
+			for _, loc := range reIDAttr.FindAllStringSubmatchIndex(body, -1) {
+				if len(loc) >= 4 {
+					idVal := body[loc[2]:loc[3]]
+					if idVal != "" {
+						// loc[0] 是 id 属性在标签内的位置，向前回退到 '<' 才能命中元素起点。
+						tagStart := strings.LastIndexByte(body[:loc[0]], '<')
+						if tagStart < 0 {
+							continue
+						}
+						anchorOffsets[ch.Href+"#"+idVal] = startOff + tagStart
 					}
-					anchorOffsets[ch.Href+"#"+idVal] = startOff + tagStart
 				}
 			}
 		}
 
-		sb.WriteString(body)
-		chapterEnds[ch.Href] = sb.Len()
+		buf.WriteString(body)
+		chapterEnds[ch.Href] = buf.Len()
 	}
 
-	sb.WriteString("</body></html>")
-	rawHTML := sb.String()
+	buf.WriteString("</body></html>")
+	rawHTML := buf.Bytes()
 
-	// 3. 第二遍等长回填：把所有占位符替换为精确 10 位十进制 filepos
+	// 3. 原地 O(links) 回填：把每个记录偏移处的 18 字节占位符覆写为精确 filepos
 	resolveOffset := func(target string) int {
 		if off, ok := anchorOffsets[target]; ok {
 			return off
@@ -208,18 +229,20 @@ func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 		return chapterOffsets[textTarget]
 	}
 
-	replacements := make([]string, 0, len(links)*2)
+	var fp [len(fileposPlaceholder)]byte
+	copy(fp[:8], "filepos=")
 	for _, lk := range links {
-		off := resolveOffset(lk.targetHref)
-		replacements = append(replacements, lk.placeholder, fmt.Sprintf("filepos=%010d", off))
-	}
-	if len(replacements) > 0 {
-		rawHTML = strings.NewReplacer(replacements...).Replace(rawHTML)
+		if lk.offset < 0 || lk.offset+len(fp) > len(rawHTML) {
+			continue
+		}
+		format10Digits(fp[8:], resolveOffset(lk.targetHref))
+		copy(rawHTML[lk.offset:lk.offset+len(fp)], fp[:])
 	}
 
 	// 4. 构建 NCX 索引条目（优先使用 toc.ncx，缺省时按 spine 生成）
 	var ncxEntries []ncxIndexEntry
 	if len(book.NavPoints) > 0 {
+		ncxEntries = make([]ncxIndexEntry, 0, len(book.NavPoints))
 		for i, np := range book.NavPoints {
 			key := np.Href
 			if np.Frag != "" {
@@ -246,6 +269,7 @@ func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 			})
 		}
 	} else {
+		ncxEntries = make([]ncxIndexEntry, 0, len(book.Spine))
 		for idx, ch := range book.Spine {
 			off := chapterOffsets[ch.Href]
 			endOff := chapterEnds[ch.Href]
@@ -263,7 +287,7 @@ func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 	}
 
 	return &flattenedBook{
-		HTML:        []byte(rawHTML),
+		HTML:        rawHTML,
 		NCXEntries:  ncxEntries,
 		Images:      orderedImages,
 		HasCoverImg: hasCover,
@@ -271,11 +295,78 @@ func flattenBookToMOBIHTML(book *epubBook) *flattenedBook {
 	}
 }
 
-func extractBodyHTML(xhtml string) string {
-	if m := reBodyExtract.FindStringSubmatch(xhtml); len(m) >= 2 {
-		return strings.TrimSpace(m[1])
+// format10Digits 将非负整数 v 零分配格式化为 10 位十进制 ASCII 写入 dst（要求 len(dst)==10）。
+func format10Digits(dst []byte, v int) {
+	if v < 0 {
+		v = 0
 	}
-	return strings.TrimSpace(xhtml)
+	for i := 9; i >= 0; i-- {
+		dst[i] = byte('0' + v%10)
+		v /= 10
+	}
+}
+
+// extractBodyHTML 用纯字节扫描定位 <body>...</body> 内容，避免正则 (?s).*? 逐字节扫整章正文。
+func extractBodyHTML(xhtml string) string {
+	// 快速路径：绝大多数 XHTML（含 EasyPub 输出）都是小写 <body> / </body>。
+	openStart := findTagCI(xhtml, "<body")
+	if openStart < 0 {
+		return strings.TrimSpace(xhtml)
+	}
+	openEnd := strings.IndexByte(xhtml[openStart+5:], '>')
+	if openEnd < 0 {
+		return strings.TrimSpace(xhtml)
+	}
+	contentStart := openStart + 5 + openEnd + 1
+	closeStart := findClosingBodyCI(xhtml, contentStart)
+	if closeStart < 0 {
+		return strings.TrimSpace(xhtml)
+	}
+	return strings.TrimSpace(xhtml[contentStart:closeStart])
+}
+
+func findTagCI(s, lowerPrefix string) int {
+	n := len(lowerPrefix)
+	for i := 0; i+n < len(s); i++ {
+		if s[i] != '<' {
+			continue
+		}
+		if matchASCIIFold(s[i:i+n], lowerPrefix) {
+			next := s[i+n]
+			if next == '>' || next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '/' {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func findClosingBodyCI(s string, from int) int {
+	const closeTag = "</body>"
+	n := len(closeTag)
+	// 从尾部反向扫描：</body> 通常紧贴文件末尾，几字节即可命中。
+	for i := len(s) - n; i >= from; i-- {
+		if s[i] == '<' && s[i+1] == '/' && matchASCIIFold(s[i:i+n], closeTag) {
+			return i
+		}
+	}
+	return -1
+}
+
+func matchASCIIFold(s, lower string) bool {
+	if len(s) != len(lower) {
+		return false
+	}
+	for i := 0; i < len(lower); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func resolveInternalHref(chDir, currentHref, rawHref string) string {

@@ -32,6 +32,9 @@ type epubChapter struct {
 }
 
 const (
+	// maxTextEntryBytes 单条 XML/XHTML 条目的解压上限（64MB），防畸形外部 EPUB 的 zip bomb。
+	maxTextEntryBytes = 64 << 20
+
 	// maxImageEntryBytes 单张图片的解压后读取上限。
 	// zip 头里声明的 UncompressedSize64 不可信（zip bomb 可以声明 100GB），
 	// 必须靠 io.LimitReader 兜住，否则一张高压缩比图片就能打爆内存。
@@ -125,7 +128,7 @@ func readEPUB(epubPath string) (*epubBook, error) {
 	}
 
 	readEntry := func(p string) ([]byte, error) {
-		return readZipEntry(files, p, 0)
+		return readZipEntry(files, p, maxTextEntryBytes)
 	}
 	readImageEntry := func(p string) ([]byte, error) {
 		return readZipEntry(files, p, maxImageEntryBytes)

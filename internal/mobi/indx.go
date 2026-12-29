@@ -28,9 +28,9 @@ func truncateCNCXLabel(s string, max int) []byte {
 	return lbl[:cut]
 }
 
-// encodeVWIForward 编码 Kindle 前向变长整数（VWI）：
+// writeVWIForward 将 Kindle 前向变长整数（VWI）零堆分配写入 dst：
 // 每字节承载 7 位有效数据，最高位 bit7=1 表示最后一个字节（与 sample_c0.mobi CNCX/INDX 字节实测一致）。
-func encodeVWIForward(val uint32) []byte {
+func writeVWIForward(dst *bytes.Buffer, val uint32) {
 	var tmp [5]byte
 	n := 0
 	for {
@@ -41,12 +41,21 @@ func encodeVWIForward(val uint32) []byte {
 			break
 		}
 	}
-	out := make([]byte, n)
+	var out [5]byte
 	for i := 0; i < n; i++ {
 		out[i] = tmp[n-1-i]
 	}
 	out[n-1] |= 0x80
-	return out
+	dst.Write(out[:n])
+}
+
+func vwiForwardLen(val uint32) int {
+	n := 1
+	for val >= 0x80 {
+		val >>= 7
+		n++
+	}
+	return n
 }
 
 // buildNCXIndex 构建标准 MOBI NCX 目录索引记录序列：[INDX 0 (头), INDX 1..K (条目页), CNCX 1..M (标题池)]。
@@ -64,7 +73,7 @@ func buildNCXIndex(entries []ncxIndexEntry) [][]byte {
 
 	for i, e := range entries {
 		lbl := truncateCNCXLabel(e.Label, maxCNCXLabelBytes)
-		itemLen := len(encodeVWIForward(uint32(len(lbl)))) + len(lbl)
+		itemLen := vwiForwardLen(uint32(len(lbl))) + len(lbl)
 		if curCNCX.Len() > 0 && curCNCX.Len()+itemLen > maxCNCXSize {
 			cncxRecs = append(cncxRecs, append([]byte(nil), curCNCX.Bytes()...))
 			curCNCX.Reset()
@@ -72,7 +81,7 @@ func buildNCXIndex(entries []ncxIndexEntry) [][]byte {
 		// Kindle CNCX 偏移：全局累加偏移（每页按 0x10000 步进，单页时即页内偏移）
 		pageIdx := len(cncxRecs)
 		labelOffsets[i] = uint32(pageIdx*0x10000 + curCNCX.Len())
-		curCNCX.Write(encodeVWIForward(uint32(len(lbl))))
+		writeVWIForward(&curCNCX, uint32(len(lbl)))
 		curCNCX.Write(lbl)
 	}
 	if curCNCX.Len() > 0 {
@@ -80,6 +89,11 @@ func buildNCXIndex(entries []ncxIndexEntry) [][]byte {
 	}
 
 	// 2. 构建 INDX 数据页（每页最多 ~400 条，控制在 ~16KB 以内）
+	// 超过 65535 条时改用 8 位十六进制 key，避免 "10000" 在字典序上排在 "ffff" 之前。
+	keyFmt := "%04x"
+	if len(entries) > 0xFFFF {
+		keyFmt = "%08x"
+	}
 	const maxEntriesPerPage = 400
 	type dataPage struct {
 		rec     []byte
@@ -99,7 +113,7 @@ func buildNCXIndex(entries []ncxIndexEntry) [][]byte {
 
 		for i := start; i < end; i++ {
 			e := entries[i]
-			key := fmt.Sprintf("%04x", i)
+			key := fmt.Sprintf(keyFmt, i)
 			lastKey = key
 			offsets = append(offsets, uint16(192+body.Len()))
 
@@ -107,10 +121,10 @@ func buildNCXIndex(entries []ncxIndexEntry) [][]byte {
 			body.WriteString(key)
 			// control byte 0x0F：对应 TAGX 4 个 tag（bit0=offset, bit1=length, bit2=label, bit3=depth）
 			body.WriteByte(0x0F)
-			body.Write(encodeVWIForward(uint32(e.Offset)))
-			body.Write(encodeVWIForward(uint32(e.Length)))
-			body.Write(encodeVWIForward(labelOffsets[i]))
-			body.Write(encodeVWIForward(uint32(e.Depth)))
+			writeVWIForward(&body, uint32(e.Offset))
+			writeVWIForward(&body, uint32(e.Length))
+			writeVWIForward(&body, labelOffsets[i])
+			writeVWIForward(&body, uint32(e.Depth))
 		}
 
 		// 4 字节对齐
