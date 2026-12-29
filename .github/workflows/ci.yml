@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   test:
-    name: Test & Vet
-    runs-on: ubuntu-latest
+    name: Test & Vet (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -31,8 +35,8 @@ jobs:
       - name: Test
         run: go test -race ./... -count=1
 
-  build-cross:
-    name: Build (${{ matrix.os }}/${{ matrix.arch }})
+  build-cli:
+    name: Build CLI (${{ matrix.os }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -47,6 +51,9 @@ jobs:
           - os: windows
             arch: amd64
             artifact: easypub-windows-amd64.exe
+          - os: windows
+            arch: arm64
+            artifact: easypub-windows-arm64.exe
           - os: darwin
             arch: amd64
             artifact: easypub-darwin-amd64
@@ -70,11 +77,13 @@ jobs:
         run: |
           go build -trimpath \
             -ldflags "-s -w -X main.version=${GITHUB_REF_NAME:-dev}-${GITHUB_SHA::7}" \
-            -o ${{ matrix.artifact }} ./cmd/easypub
+            -o "${{ matrix.artifact }}" ./cmd/easypub
 
       - name: Smoke test (POSIX)
         if: matrix.os == 'linux' && matrix.arch == 'amd64'
-        run: file ${{ matrix.artifact }} && ./${{ matrix.artifact }} -version
+        run: |
+          file "${{ matrix.artifact }}"
+          ./"${{ matrix.artifact }}" -version
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -83,9 +92,49 @@ jobs:
           path: ${{ matrix.artifact }}
           if-no-files-found: error
 
-  desktop-windows:
-    name: Desktop UI (MyGo Native / windows-amd64)
-    runs-on: windows-latest
+  build-desktop:
+    name: Build Desktop (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            goos: windows
+            goarch: amd64
+            artifact: easypub-desktop-windows-amd64.exe
+            ldflags: "-s -w -H windowsgui"
+            package_macos: false
+          - runner: windows-latest
+            goos: windows
+            goarch: arm64
+            artifact: easypub-desktop-windows-arm64.exe
+            ldflags: "-s -w -H windowsgui"
+            package_macos: false
+          - runner: macos-latest
+            goos: darwin
+            goarch: arm64
+            artifact: easypub-desktop-darwin-arm64.app.zip
+            ldflags: "-s -w"
+            package_macos: true
+          - runner: macos-latest
+            goos: darwin
+            goarch: amd64
+            artifact: easypub-desktop-darwin-amd64.app.zip
+            ldflags: "-s -w"
+            package_macos: true
+          - runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            artifact: easypub-desktop-linux-amd64
+            ldflags: "-s -w"
+            package_macos: false
+          - runner: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            artifact: easypub-desktop-linux-arm64
+            ldflags: "-s -w"
+            package_macos: false
     steps:
       - uses: actions/checkout@v4
 
@@ -95,15 +144,30 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Vet & Test Desktop
-        run: |
-          go vet ./internal/desktop/... ./cmd/easypub-desktop/...
-          go test -race ./internal/desktop/... -count=1
-
       - name: Build Desktop Binary
+        shell: bash
         env:
           CGO_ENABLED: "0"
-          GOOS: windows
-          GOARCH: amd64
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
-          go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=${GITHUB_REF_NAME:-dev}" -o easypub-desktop-windows-amd64.exe ./cmd/easypub-desktop
+          mkdir -p dist
+          VERSION="${GITHUB_REF_NAME:-dev}-${GITHUB_SHA::7}"
+          if [[ "${{ matrix.package_macos }}" == "true" ]]; then
+            RAW_BIN="dist/easypub-desktop-${GOOS}-${GOARCH}"
+            go build -trimpath \
+              -ldflags "${{ matrix.ldflags }} -X main.version=${VERSION}" \
+              -o "${RAW_BIN}" ./cmd/easypub-desktop
+            bash scripts/package-macos-app.sh "${RAW_BIN}" "dist/pkg-${GOARCH}" "${VERSION}" "dist/${{ matrix.artifact }}"
+          else
+            go build -trimpath \
+              -ldflags "${{ matrix.ldflags }} -X main.version=${VERSION}" \
+              -o "dist/${{ matrix.artifact }}" ./cmd/easypub-desktop
+          fi
+
+      - name: Upload Desktop Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
+          if-no-files-found: error

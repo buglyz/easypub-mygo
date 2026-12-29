@@ -150,6 +150,10 @@ func (g *Generator) Build(outPath string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	// CreateTemp 默认权限为 0600，POSIX / Docker 挂载目录下需改回常规权限。
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return err
+	}
 	if err := os.Rename(tmpPath, outPath); err != nil {
 		return err
 	}

@@ -229,24 +229,35 @@ func OpenInExplorer(target string) error {
 	if err != nil {
 		return fmt.Errorf("路径不存在: %w", err)
 	}
+	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
 		if !info.IsDir() {
-			return exec.Command("explorer.exe", "/select,"+filepath.Clean(target)).Start()
+			cmd = exec.Command("explorer.exe", "/select,"+filepath.Clean(target))
+		} else {
+			cmd = exec.Command("explorer.exe", filepath.Clean(target))
 		}
-		return exec.Command("explorer.exe", filepath.Clean(target)).Start()
 	case "darwin":
 		if !info.IsDir() {
-			return exec.Command("open", "-R", target).Start()
+			cmd = exec.Command("open", "-R", target)
+		} else {
+			cmd = exec.Command("open", target)
 		}
-		return exec.Command("open", target).Start()
 	default:
 		dir := target
 		if !info.IsDir() {
 			dir = filepath.Dir(target)
 		}
-		return exec.Command("xdg-open", dir).Start()
+		cmd = exec.Command("xdg-open", dir)
 	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// 异步回收子进程，避免 Linux/macOS 反复调用 open/xdg-open 积累僵尸进程。
+	go func() {
+		_ = cmd.Wait()
+	}()
+	return nil
 }
 
 func parseLines(raw string) []string {

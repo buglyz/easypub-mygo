@@ -50,10 +50,14 @@
 
 到 [Releases](https://github.com/buglyz/easypub-mygo/releases) 下载对应平台的产物：
 
-- `easypub-desktop-windows-amd64.exe`（Windows 原生桌面 GUI 版，双击即用）
-- `easypub-linux-amd64` / `easypub-linux-arm64`
-- `easypub-windows-amd64.exe`（Windows 命令行 / WebUI 版）
-- `easypub-darwin-amd64` / `easypub-darwin-arm64`
+- 桌面端（原生 GUI，双击即用）：
+  - `easypub-desktop-windows-amd64.exe` / `easypub-desktop-windows-arm64.exe`
+  - `easypub-desktop-darwin-arm64.app.zip` / `easypub-desktop-darwin-amd64.app.zip`
+  - `easypub-desktop-linux-amd64` / `easypub-desktop-linux-arm64`
+- 命令行 / WebUI：
+  - `easypub-linux-amd64` / `easypub-linux-arm64`
+  - `easypub-windows-amd64.exe` / `easypub-windows-arm64.exe`
+  - `easypub-darwin-amd64` / `easypub-darwin-arm64`
 - `checksums-sha256.txt`
 
 ### 从源码构建
@@ -61,20 +65,33 @@
 需要 **Go 1.27.3+**（见 `go.mod`；该版本由 `mygo` / `onevra` 依赖要求，Go 1.21+ 设置 `GOTOOLCHAIN=auto` 会自动拉取）。**无需 Node.js / Wails / C 编译器**。
 
 ```bash
-# 原生桌面端（Windows GUI 子系统，纯 Go 无 cgo）
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/easypub-desktop.exe ./cmd/easypub-desktop
+# Windows 原生桌面端（GUI 子系统，纯 Go 无 cgo）
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/easypub-desktop.exe ./cmd/easypub-desktop
+
+# macOS / Linux 原生桌面端（纯 Go 无 cgo）
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/easypub-desktop ./cmd/easypub-desktop
 
 # 命令行 + WebUI
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/easypub.exe ./cmd/easypub
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/easypub ./cmd/easypub
 ```
 
 或使用 Makefile：
 
 ```bash
-make desktop   # Windows 原生桌面端 → dist/
-make all       # linux/windows/darwin 五平台 CLI/WebUI → dist/
-make test      # 全量单元测试（含无头 Native UI 渲染测试）
-make docker    # 本地构建 Docker 镜像
+# Windows amd64 + arm64 原生桌面端 → dist/
+make desktop
+# macOS arm64 + amd64 .app.zip → dist/
+make desktop-darwin
+# Linux amd64 + arm64 原生桌面端 → dist/
+make desktop-linux
+# 全平台桌面端 → dist/
+make desktop-all
+# linux/windows/darwin 六平台 CLI/WebUI → dist/
+make all
+# 全量单元测试（含无头 Native UI 渲染测试）
+make test
+# 本地构建 Docker 镜像
+make docker
 ```
 
 ## 命令行
@@ -152,7 +169,7 @@ EASYPUB_TOKEN=your-secret EASYPUB_ALLOWED_HOSTS=books.example.com ./easypub serv
 
 单本转换与批量转换互斥（同一时刻只有一个任务），后台任务 panic 会被捕获并复位状态，不会拖垮整个 GUI。
 
-> 目前 CI 与 Release 只构建并测试 **Windows** 桌面产物；Linux/macOS 需自行 `go build ./cmd/easypub-desktop`（依赖 MyGo/Onevra 对应平台后端，未纳入 CI 覆盖）。
+> 桌面端覆盖 **Windows（amd64/arm64）**、**macOS（arm64/amd64 `.app.zip`）** 与 **Linux（amd64/arm64）**。配置目录支持便携模式（程序同级可写目录存在 `config.xml`/`ereaders.xml` 时优先使用）；安装在只读目录（如 macOS `.app`、`/usr/local/bin`、`Program Files`）时自动落到系统用户配置目录（Windows `%AppData%\EasyPub`、macOS `~/Library/Application Support/EasyPub`、Linux `~/.config/easypub`）。
 
 ## 配置与内置 MOBI 引擎
 
@@ -248,7 +265,7 @@ go test -race ./... -count=1
 - **GBK 与 Big5 的边界**靠汉字占比打分，极短文本（几十字）仍可能误判，同样用手动编码兜底。
 - MOBI 引擎输出 **MOBI6**（兼容老 Kindle 与大多数阅读器），不产出 KF8/AZW3；单图上限 32 MB / 4000 万像素，超限按不可解码处理并保留占位。
 - WebUI 是单实例本地工具，没有多用户与配额概念；产物 24 小时后自动清理，别把它当长期存储。
-- 桌面端只在 Windows 构建与测试。
+- macOS 桌面版目前采用 ad-hoc 签名未做 Apple Developer 公证，首次打开若遇 Gatekeeper 提示，请右键 `EasyPub.app` →「打开」或移除隔离属性；Linux 桌面版运行依赖系统已安装 GTK4 与 OpenGL 图形运行时库。
 
 ## 安全提示
 

@@ -70,6 +70,10 @@ func writeFileAtomic(dst string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	// CreateTemp 默认权限为 0600，POSIX / Docker 挂载目录下需改回常规权限。
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return fmt.Errorf("设置 MOBI 文件权限失败: %w", err)
+	}
 	if err := os.Rename(tmpPath, dst); err != nil {
 		return fmt.Errorf("落盘 MOBI 失败: %w", err)
 	}

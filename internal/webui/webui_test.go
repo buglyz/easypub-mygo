@@ -824,3 +824,19 @@ func TestForcedEncoding_OverridesDetection(t *testing.T) {
 		t.Errorf("标题解码错误: %q", resp.Titles[0])
 	}
 }
+
+// TestUploadFilenameStripsWindowsPath 验证 Linux/macOS 服务端收到含反斜杠的 Windows 路径时也能正确剥离目录。
+func TestUploadFilenameStripsWindowsPath(t *testing.T) {
+	body, ct := buildMultipart(t, map[string]string{
+		"splitMode": "0", "autoMark": "true", "removeBlank": "true",
+	}, "file", `C:\Users\Alice\Books\demo.txt`, "第1章 开始\n正文。\n")
+	req := httptest.NewRequest(http.MethodPost, "/api/convert", body)
+	req.Header.Set("Content-Type", ct)
+	_, _, _, name, _, err := parseUploadWithName(req)
+	if err != nil {
+		t.Fatalf("parseUploadWithName: %v", err)
+	}
+	if name != "demo.txt" {
+		t.Fatalf("文件名应剥离 Windows 路径前缀: got=%q want=%q", name, "demo.txt")
+	}
+}

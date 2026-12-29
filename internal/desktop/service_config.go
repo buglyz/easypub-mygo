@@ -10,29 +10,6 @@ import (
 	"github.com/buglyz/easypub-mygo/internal/config"
 )
 
-// ResolveWorkDir 自动定位配置文件基准目录（优先可执行文件同级，其次当前目录及 configs/）。
-func ResolveWorkDir() string {
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		if fileExists(filepath.Join(exeDir, "config.xml")) || fileExists(filepath.Join(exeDir, "ereaders.xml")) {
-			return exeDir
-		}
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		if fileExists(filepath.Join(cwd, "config.xml")) {
-			return cwd
-		}
-		if fileExists(filepath.Join(cwd, "configs", "config.xml")) {
-			return filepath.Clean(filepath.Join(cwd, "configs"))
-		}
-		if fileExists(filepath.Join(cwd, "..", "configs", "config.xml")) {
-			return filepath.Clean(filepath.Join(cwd, "..", "configs"))
-		}
-		return cwd
-	}
-	return "."
-}
-
 // LoadConfig 加载当前工作目录的 config.xml 与 ereaders.xml；不存在时返回合理默认值。
 func (s *Service) LoadConfig() Config {
 	cfgPath := filepath.Join(s.workDir, "config.xml")
@@ -60,6 +37,14 @@ func (s *Service) loadConfigFrom(cfgPath string) Config {
 		if c, err := config.Load(cfgPath); err == nil {
 			root = c
 		}
+	} else if filepath.Clean(cfgPath) == filepath.Clean(filepath.Join(s.workDir, "config.xml")) {
+		// 用户配置目录首次启动尚无 config.xml 时，回落读取随包只读默认模板，
+		// 但保持 out.ConfigPath 指向可写的用户配置目录，确保保存不写回只读目录。
+		if bundled := resolveBundledResource(s.workDir, "config.xml"); bundled != "" {
+			if c, err := config.Load(bundled); err == nil {
+				root = c
+			}
+		}
 	}
 	if root != nil {
 		applyRootToConfig(&out, root)
@@ -72,6 +57,15 @@ func (s *Service) loadConfigFrom(cfgPath string) Config {
 	erPath := filepath.Join(cfgDir, erName)
 	if !fileExists(erPath) {
 		erPath = filepath.Join(s.workDir, "ereaders.xml")
+	}
+	if !fileExists(erPath) {
+		if bundled := resolveBundledResource(s.workDir, erName); bundled != "" {
+			erPath = bundled
+		} else if erName != "ereaders.xml" {
+			if bundled := resolveBundledResource(s.workDir, "ereaders.xml"); bundled != "" {
+				erPath = bundled
+			}
+		}
 	}
 	out.EReadersPath = erPath
 	if fileExists(erPath) {

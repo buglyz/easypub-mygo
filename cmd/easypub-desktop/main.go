@@ -3,6 +3,8 @@ package main
 import (
 	"log"
 	"os"
+	"strings"
+	"sync"
 
 	"github.com/buglyz/easypub-mygo/internal/desktop"
 	"github.com/egoist/mygo"
@@ -28,6 +30,26 @@ func main() {
 	// 默认使用 Onevra 温暖浅色主题，可在左下角一键切换深色。
 	mygo.Theme.SetSource(mygo.ThemeLight)
 
+	// 接收 macOS Finder「打开方式」与拖放文件到 Dock 图标事件；
+	// 必须在 Run 之前注册，以捕获伴随启动传入的文件。
+	var openMu sync.Mutex
+	var pendingOpen string
+	ready := false
+	mygo.App.OnOpenFile(func(path string) {
+		if strings.TrimSpace(path) == "" {
+			return
+		}
+		openMu.Lock()
+		isReady := ready
+		if !isReady {
+			pendingOpen = path
+		}
+		openMu.Unlock()
+		if isReady {
+			ws.ImportPath(path)
+		}
+	})
+
 	mygo.App.WhenReady(func() {
 		shell := sidebar.NewShell(sidebar.ShellOptions{
 			Title:              "EasyPub",
@@ -50,13 +72,34 @@ func main() {
 		})
 		appUI.AttachWindow(shell.Window())
 
-		// 支持命令行传入 TXT 文件或目录直接打开。
-		if len(os.Args) > 1 && os.Args[1] != "" {
-			ws.ImportPath(os.Args[1])
+		openMu.Lock()
+		ready = true
+		initialPath := pendingOpen
+		pendingOpen = ""
+		openMu.Unlock()
+
+		// 优先打开系统关联传入的文件；否则回落命令行参数（过滤 macOS Finder 注入的 -psn_* 等标志）。
+		if initialPath == "" {
+			initialPath = firstLaunchPathArg(os.Args[1:])
+		}
+		if initialPath != "" {
+			ws.ImportPath(initialPath)
 		}
 	})
 
 	if err := mygo.App.Run(); err != nil {
 		log.Fatalf("启动 EasyPub 桌面端失败: %v", err)
 	}
+}
+
+// firstLaunchPathArg 返回首个非选项命令行路径参数（忽略 macOS LaunchServices 注入的 -psn_*）。
+func firstLaunchPathArg(args []string) string {
+	for _, arg := range args {
+		arg = strings.TrimSpace(arg)
+		if arg == "" || strings.HasPrefix(arg, "-") {
+			continue
+		}
+		return arg
+	}
+	return ""
 }

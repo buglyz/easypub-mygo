@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 
@@ -57,9 +57,9 @@ func parseUploadWithName(r *http.Request) (*detectReq, string, string, string, b
 	defer file.Close()
 	name := "upload.txt"
 	if hdr != nil && hdr.Filename != "" {
-		// 只保留 base name，剥离任何路径成分。
-		name = filepath.Base(hdr.Filename)
-		if name == "." || name == ".." || name == "" {
+		// 先统一反斜杠，确保 Linux 服务端收到 Windows 路径时也能彻底剥离目录成分。
+		name = path.Base(strings.ReplaceAll(hdr.Filename, "\\", "/"))
+		if name == "." || name == ".." || name == "" || name == "/" {
 			name = "upload.txt"
 		}
 	}
