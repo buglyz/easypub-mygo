@@ -20,6 +20,11 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 	busy := a.WS.Task.Busy()
 	busyMsg := a.WS.BusyMessage
 	lastConvert := a.WS.LastConvert
+	statusMsg := a.WS.StatusMessage
+	statusIsErr := a.WS.StatusIsError
+	preview := a.WS.Preview
+	styleCfg := a.WS.Cfg.Style
+	ereaderName := currentEReaderShortName(a.WS.Cfg.EReaders, styleCfg.FontIndex)
 	totalChaps := len(a.WS.Chapters)
 	normalChaps := 0
 	for _, ch := range a.WS.Chapters {
@@ -30,58 +35,73 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 	a.WS.Unlock()
 
 	if book == nil {
-		a.viewOverviewEmpty(c, busy, busyMsg)
+		a.viewOverviewEmpty(c, busy, busyMsg, statusMsg, statusIsErr)
 		return
 	}
 
 	th := c.Theme()
-	ui.Scroll(c).Fill().Padding(28, 32).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(820).Gap(20).Children(func() {
-				// 书籍主卡片：左侧封面 + 右侧元信息与主操作
-				ui.Row(c).FillWidth().Padding(24).Gap(28).
-					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
-					a.viewOverviewCoverColumn(c, title, author, cover)
+	ft := FolioTokens(th.Dark)
 
-					ui.Column(c).Grow(1).Shrink(1).Gap(14).Children(func() {
-						// 顶部文件摘要徽章
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-							ui.Row(c).AlignItems(ui.Center).Gap(6).Wrap().Children(func() {
-								components.Badge(c, book.Encoding, components.BadgeOptions{Tone: components.BadgeNeutral})
-								if book.LossyDecode {
-									components.Badge(c, "编码有损", components.BadgeOptions{Tone: components.BadgeWarning})
-								}
-								components.Badge(c, fmt.Sprintf("有效章节 %d / %d", normalChaps, totalChaps), components.BadgeOptions{Tone: components.BadgeAccent})
-								components.Badge(c, formatCharCount(book.TotalChars), components.BadgeOptions{Tone: components.BadgeNeutral})
-								components.Badge(c, formatFileSize(book.SizeBytes), components.BadgeOptions{Tone: components.BadgeNeutral})
+	ui.Scroll(c).Fill().Padding(24).Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			// 方向 C 双页摊开（Open Book Spread）：左页封面与书志元数据 | 右页首章实时版心预览
+			ui.Row(c).FillWidth().MaxWidth(1160).Gap(24).AlignItems(ui.Start).Children(func() {
+				// 左页：装帧元数据 + 输出状态条
+				ui.Column(c).Width(380).Shrink(0).Gap(16).Children(func() {
+					ui.Column(c).FillWidth().Padding(20).Gap(16).
+						Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
+						// 顶部：装帧书封 + 书名/作者
+						ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+							a.viewOverviewBookCover(c, title, author, book.Encoding, normalChaps, cover)
+
+							ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(12).Children(func() {
+								fieldRow(c, "书名", func() {
+									box := components.TextBox(c, &title, components.TextBoxOptions{}).
+										FillWidth().Placeholder("从文件名或首行推断")
+									if box.Changed() {
+										a.WS.Lock()
+										a.WS.Title = title
+										a.WS.Unlock()
+									}
+								})
+
+								fieldRow(c, "作者", func() {
+									box := components.TextBox(c, &author, components.TextBoxOptions{}).
+										FillWidth().Placeholder("选填")
+									if box.Changed() {
+										a.WS.Lock()
+										a.WS.Author = author
+										a.WS.Unlock()
+									}
+								})
+
+								ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+									coverLabel := "选择封面"
+									if cover != nil {
+										coverLabel = "更换封面"
+									}
+									if components.Button(c, coverLabel, components.ButtonSecondary).
+										Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
+										a.pickCoverImageAsync()
+									}
+									if cover != nil {
+										if a.folioHeaderIconBtn(c, lucide.X(), "清除自定义封面", false, false).Clicked() {
+											a.WS.Lock()
+											a.WS.Cover = nil
+											a.WS.Unlock()
+										}
+									}
+								})
 							})
 						})
 
-						if book.LossyDecode {
-							ui.Text(c, "源文件存在无法解码的字节，已被替换为“�”，建议核对正文；如需指定编码可先另存为 UTF-8 再导入。").
-								FontSize(11.5).TextColor(th.Warning).FillWidth()
-						}
+						ui.Divider(c)
 
-						fieldRow(c, "书名", func() {
-							box := components.TextBox(c, &title, components.TextBoxOptions{}).FillWidth().Placeholder("自动从文件名或首行推断")
-							if box.Changed() {
-								a.WS.Lock()
-								a.WS.Title = title
-								a.WS.Unlock()
-							}
-						})
-
-						fieldRow(c, "作者", func() {
-							box := components.TextBox(c, &author, components.TextBoxOptions{}).FillWidth().Placeholder("选填，将写入 EPUB 元数据与封面页")
-							if box.Changed() {
-								a.WS.Lock()
-								a.WS.Author = author
-								a.WS.Unlock()
-							}
-						})
-
-						fieldRow(c, "输出文件路径（留空按默认规则生成）", func() {
-							box := components.TextBox(c, &outputPath, components.TextBoxOptions{}).FillWidth().Placeholder("默认与源 TXT 同目录同名 .epub")
+						// 输出路径
+						fieldRowWithHint(c, "输出路径", "留空同目录生成", func() {
+							defaultName := strings.TrimSuffix(book.FileName, filepath.Ext(book.FileName)) + ".epub"
+							box := components.TextBox(c, &outputPath, components.TextBoxOptions{}).
+								FillWidth().Placeholder(defaultName)
 							if box.Changed() {
 								a.WS.Lock()
 								a.WS.OutputPath = outputPath
@@ -89,182 +109,265 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 							}
 						})
 
-						ui.Divider(c)
+						// 编码有损提示
+						if book.LossyDecode {
+							ui.Box(c).FillWidth().Background(ft.WarningSoft).Border(1, th.Border).Radius(8).Clip().Children(func() {
+								ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(3).Background(th.Warning)
+								ui.Row(c).FillWidth().Padding(10, 12, 10, 16).Children(func() {
+									ui.Text(c, "源文件存在无法解码的字节，已用替换符代替，建议另存为 UTF-8 后重新导入").
+										FontSize(12).LineHeight(1.45).TextColor(th.Warning).FillWidth()
+								})
+							})
+						}
 
-						// 主行动与快捷跳转栏
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Wrap().Children(func() {
-							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-								if components.Button(c, "校对章节", components.ButtonOutline).Height(32).FontSize(12.5).Clicked() {
-									a.setActivePage(PageChapters)
+						// 静默书志规格表（等宽对齐数字，零胶囊堆砌）
+						ui.Column(c).FillWidth().PaddingTop(12).Gap(8).
+							BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+							a.folioSpecRow(c, "编码与体积", fmt.Sprintf("%s · %s", book.Encoding, formatFileSize(book.SizeBytes)))
+							a.folioSpecRow(c, "有效章节", fmt.Sprintf("%d / %d", normalChaps, totalChaps))
+							a.folioSpecRow(c, "全书字数", formatCharCount(book.TotalChars))
+							a.folioSpecRow(c, "源文件", book.FileName)
+						})
+
+						// 源文件次级操作
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).
+							PaddingTop(8).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+							ui.Row(c).Gap(6).Children(func() {
+								if components.Button(c, "定位文件", components.ButtonGhost).Height(28).PaddingX(8).FontSize(12).Clicked() {
+									if err := OpenInExplorer(book.Path); err != nil {
+										a.WS.SetToast("打开目录失败: "+err.Error(), true)
+									}
 								}
-								if components.Button(c, "调整排版", components.ButtonOutline).Height(32).FontSize(12.5).Clicked() {
-									a.setActivePage(PageStyle)
-								}
-								if components.Button(c, "分章规则", components.ButtonGhost).Height(32).FontSize(12.5).Clicked() {
+								if components.Button(c, "分章规则", components.ButtonGhost).Height(28).PaddingX(8).FontSize(12).Clicked() {
 									a.WS.Lock()
 									a.WS.ShowSplitRuleDialog = true
 									a.WS.Unlock()
 								}
 							})
-
-							convLabel := "生成 EPUB"
-							if busy {
-								convLabel = busyMsg
-								if convLabel == "" {
-									convLabel = "正在生成..."
-								}
-							}
-							if components.Button(c, convLabel, components.ButtonPrimary).Height(34).FontSize(13).Disabled(busy).Clicked() {
-								a.WS.StartConvertAsync()
+							if components.Button(c, "更换 TXT", components.ButtonOutline).Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
+								a.pickTxtFileAsync()
 							}
 						})
 					})
+
+					// 转换状态 / 结果 / 错误条
+					a.viewOverviewStatusStrip(c, busy, busyMsg, lastConvert, statusMsg, statusIsErr)
 				})
 
-				// 最近转换结果卡片
-				if lastConvert != nil {
-					cardBorder := th.Success
-					if lastConvert.Partial {
-						cardBorder = th.Warning
-					}
-					ui.Row(c).FillWidth().Padding(16, 20).AlignItems(ui.Center).
-						Justify(ui.SpaceBetween).Gap(12).
-						Background(th.Surface).Border(1, cardBorder).Radius(10).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(10).Grow(1).Shrink(1).Children(func() {
-							icon := lucide.Check()
-							if lastConvert.Partial {
-								icon = lucide.TriangleAlert()
+				// 右页：首章（或当前选中章）实时版心预览
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(12).Children(func() {
+					ui.Row(c).FillWidth().PaddingX(4).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
+						ui.Text(c, "首章排版实时预览").FontSize(12).TextColor(th.TextMuted)
+						ui.Row(c).Gap(4).Children(func() {
+							if components.Button(c, "进入章节校对", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
+								a.setActivePage(PageChapters)
 							}
-							components.Icon(c, icon).Width(18).Height(18).TextColor(cardBorder)
-							ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-								msg := ""
-								if lastConvert.Partial {
-									msg = fmt.Sprintf("EPUB 已生成 %s（%d 章），MOBI 未生成",
-										filepath.Base(lastConvert.EpubPath), lastConvert.ChapterCount)
-								} else {
-									msg = fmt.Sprintf("已生成 %s（%d 章 · %d ms）",
-										filepath.Base(lastConvert.EpubPath), lastConvert.ChapterCount, lastConvert.DurationMs)
-									if lastConvert.MobiPath != "" {
-										msg += "，并同时生成 MOBI"
-									}
-								}
-								ui.Text(c, msg).FontSize(13).Bold().TextColor(th.Text)
-								if lastConvert.Partial {
-									ui.Text(c, lastConvert.Warning).FontSize(11.5).TextColor(th.Warning)
-								} else if lastConvert.Warning != "" {
-									ui.Text(c, lastConvert.Warning).FontSize(11.5).TextColor(th.Warning)
-								}
-								ui.Text(c, lastConvert.EpubPath).FontSize(11.5).TextColor(th.TextMuted).TruncateMiddle()
-							})
+							if components.Button(c, "微调排版", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
+								a.setActivePage(PageStyle)
+							}
 						})
-						if components.Button(c, "打开所在目录", components.ButtonSecondary).Height(30).FontSize(12).Clicked() {
-							if err := OpenInExplorer(lastConvert.EpubPath); err != nil {
-								a.WS.SetToast("打开目录失败: "+err.Error(), true)
-							}
-						}
 					})
-				}
 
-				// 源文件信息行
-				ui.Row(c).FillWidth().Padding(14, 18).AlignItems(ui.Center).
-					Justify(ui.SpaceBetween).Gap(10).
-					Background(th.Surface).Border(1, th.Border).Radius(10).Children(func() {
-					ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-						ui.Text(c, "源 TXT 文件").FontSize(11.5).TextColor(th.TextMuted)
-						ui.Text(c, book.Path).FontSize(12).TextColor(th.Text).TruncateMiddle()
-					})
-					ui.Row(c).Gap(8).Shrink(0).Children(func() {
-						if components.Button(c, "定位文件", components.ButtonGhost).Height(28).FontSize(12).Clicked() {
-							if err := OpenInExplorer(book.Path); err != nil {
-								a.WS.SetToast("打开目录失败: "+err.Error(), true)
+					if preview != nil {
+						renderFolioPaper(c, folioPaperOptions{
+							BookTitle:     title,
+							ChapterTitle:  preview.Title,
+							LineRange:     fmt.Sprintf("L%d–%d", preview.StartLine, preview.EndLine),
+							Paragraphs:    preview.Paragraphs,
+							Style:         styleCfg,
+							EReaderName:   ereaderName,
+							CharCount:     preview.CharCount,
+							ShowFootSpecs: true,
+							Dimmed:        false,
+							Truncated:     preview.Truncated,
+						})
+					} else {
+						ui.Column(c).FillWidth().MaxWidth(660).Padding(48, 32).Gap(12).Center().
+							Background(ft.Paper).Border(1, th.Border).Radius(10).Children(func() {
+							ui.Text(c, "暂无可预览的正文章节").FontSize(14).FontWeight(500).TextColor(th.Text)
+							ui.Text(c, "可调整分章规则后重新识别，或前往章节校对页手动切分").
+								FontSize(12.5).TextColor(th.TextMuted).TextAlign(ui.Center)
+							if components.Button(c, "打开分章规则", components.ButtonSecondary).Height(28).FontSize(12).Clicked() {
+								a.WS.Lock()
+								a.WS.ShowSplitRuleDialog = true
+								a.WS.Unlock()
 							}
-						}
-						if components.Button(c, "更换 TXT", components.ButtonOutline).Height(28).FontSize(12).Disabled(busy).Clicked() {
-							a.pickTxtFileAsync()
-						}
-					})
+						})
+					}
 				})
 			})
 		})
 	})
 }
 
-func (a *AppUI) viewOverviewCoverColumn(c *ui.Context, title, author string, cover *CoverInfo) {
+func (a *AppUI) viewOverviewBookCover(c *ui.Context, title, author, encoding string, chapCount int, cover *CoverInfo) {
 	th := c.Theme()
-	ui.Column(c).Width(168).Shrink(0).Gap(10).AlignItems(ui.Center).Children(func() {
-		bmp := a.coverImageSource()
-		if bmp != nil {
-			ui.Column(c).Width(168).Height(232).Center().
-				Background(th.Background).Border(1, th.Border).Radius(8).Clip().Children(func() {
-				components.Image(c, bmp).Fill().Fit(ui.Contain)
+	ft := FolioTokens(th.Dark)
+
+	bmp := a.coverImageSource()
+	if bmp != nil {
+		ui.Column(c).Width(112).Height(152).Shrink(0).Center().
+			Background(ft.CoverBg).Border(1, ft.BorderStrong).Radius(8).Clip().Children(func() {
+			components.Image(c, bmp).Fill().Fit(ui.Contain)
+		})
+		return
+	}
+
+	// 精装书脊默认封面：左侧 10px 书槽折痕 + 2px 印红装帧压线 + 衬线书名
+	ui.Box(c).Width(112).Height(152).Shrink(0).
+		Background(ft.CoverBg).Border(1, ft.BorderStrong).Radius(8).Clip().Children(func() {
+		// 书脊折痕槽
+		ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(10).
+			Background(ft.CoverSpine).BorderWidth(0, 1, 0, 0).BorderColor(th.Border)
+		// 2px 印红压线
+		ui.Box(c).Absolute().Top(12).Bottom(12).Left(14).Width(2).
+			Background(ft.AccentMark).Opacity(0.75)
+
+		// 封面排版内容
+		ui.Column(c).Fill().Padding(12, 10, 10, 22).Justify(ui.SpaceBetween).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Text(c, "EPUB").Font(folioMonoFont).FontSize(9.5).TextColor(th.TextMuted)
+				ui.Text(c, fmt.Sprintf("%d 章", chapCount)).Font(folioMonoFont).FontSize(9.5).FontFeatures("tnum").TextColor(th.TextMuted)
 			})
-		} else {
-			// 默认书封视觉预览（素雅纸张风）
-			ui.Column(c).Width(168).Height(232).Padding(18, 16).Justify(ui.SpaceBetween).
-				Background(th.Background).Border(1, th.Border).Radius(8).Children(func() {
-				ui.Text(c, "EPUB 2.0").FontSize(10).TextColor(th.TextMuted)
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					displayTitle := strings.TrimSpace(title)
-					if displayTitle == "" {
-						displayTitle = "未命名书籍"
-					}
-					ui.Text(c, displayTitle).FontSize(15).Bold().LineHeight(1.35).TextColor(th.Text)
-					if strings.TrimSpace(author) != "" {
-						ui.Text(c, author).FontSize(11.5).TextColor(th.TextMuted)
-					}
-				})
-				ui.Text(c, "默认文字封面").FontSize(10.5).TextColor(th.TextMuted)
+
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				displayTitle := strings.TrimSpace(title)
+				if displayTitle == "" {
+					displayTitle = "未命名书籍"
+				}
+				ui.Text(c, displayTitle).Font(folioSerifFont).FontSize(14).FontWeight(600).
+					LineHeight(1.3).TextColor(th.Text)
+				if strings.TrimSpace(author) != "" {
+					ui.Text(c, author).FontSize(11).TextColor(ft.Secondary).TruncateMiddle()
+				}
 			})
+
+			ui.Row(c).FillWidth().PaddingTop(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).
+				AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Text(c, encoding).Font(folioMonoFont).FontSize(9.5).TextColor(th.TextMuted)
+			})
+		})
+	})
+}
+
+func (a *AppUI) folioSpecRow(c *ui.Context, key, val string) {
+	th := c.Theme()
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+		ui.Text(c, key).FontSize(12).TextColor(th.TextMuted).Shrink(0)
+		ui.Text(c, val).Font(folioMonoFont).FontSize(12).FontFeatures("tnum").
+			TextColor(th.Text).Shrink(1).TruncateMiddle()
+	})
+}
+
+func (a *AppUI) viewOverviewStatusStrip(c *ui.Context, busy bool, busyMsg string, lastConvert *ConvertResponse, statusMsg string, statusIsErr bool) {
+	th := c.Theme()
+
+	if busy {
+		msg := busyMsg
+		if msg == "" {
+			msg = "正在处理..."
 		}
-
-		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			label := "选择封面"
-			if cover != nil {
-				label = "更换封面"
-			}
-			if components.Button(c, label, components.ButtonOutline).Grow(1).Height(28).FontSize(11.5).Clicked() {
-				a.pickCoverImageAsync()
-			}
-			if cover != nil {
-				if components.IconButton(c, lucide.X(), "清除自定义封面", components.IconButtonCompact).Width(28).Height(28).Clicked() {
-					a.WS.Lock()
-					a.WS.Cover = nil
-					a.WS.Unlock()
-				}
-			}
+		ui.Row(c).FillWidth().Padding(12, 16).AlignItems(ui.Center).Gap(10).
+			Background(th.Surface).Border(1, th.Border).Radius(10).Children(func() {
+			components.Spinner(c, components.SpinnerRing).Width(16).Height(16)
+			ui.Text(c, msg).FontSize(13).TextColor(th.Text).Grow(1).Shrink(1)
 		})
-	})
+		return
+	}
+
+	if lastConvert != nil {
+		accent := th.Success
+		if lastConvert.Partial {
+			accent = th.Warning
+		}
+		ui.Box(c).FillWidth().Background(th.Surface).Border(1, th.Border).Radius(10).Clip().Children(func() {
+			ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(3).Background(accent)
+			ui.Row(c).FillWidth().Padding(12, 16, 12, 18).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
+				ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+					title := fmt.Sprintf("%s 已就绪", filepath.Base(lastConvert.EpubPath))
+					if lastConvert.Partial {
+						title = fmt.Sprintf("%s 已生成（MOBI 未生成）", filepath.Base(lastConvert.EpubPath))
+					}
+					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+						renderStatusDot(c, accent)
+						ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(th.Text).SingleLine().TruncateMiddle()
+					})
+					meta := fmt.Sprintf("%d 章 · %d ms · %s", lastConvert.ChapterCount, lastConvert.DurationMs, filepath.Dir(lastConvert.EpubPath))
+					if lastConvert.MobiPath != "" {
+						meta = fmt.Sprintf("%d 章 · 含 MOBI · %d ms", lastConvert.ChapterCount, lastConvert.DurationMs)
+					}
+					ui.Text(c, meta).Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(th.TextMuted).SingleLine().TruncateMiddle()
+					if lastConvert.Warning != "" {
+						ui.Text(c, lastConvert.Warning).FontSize(11.5).TextColor(th.Warning)
+					}
+				})
+				if components.Button(c, "打开目录", components.ButtonSecondary).Height(28).PaddingX(10).FontSize(12).Shrink(0).Clicked() {
+					if err := OpenInExplorer(lastConvert.EpubPath); err != nil {
+						a.WS.SetToast("打开目录失败: "+err.Error(), true)
+					}
+				}
+			})
+		})
+		return
+	}
+
+	if statusIsErr && strings.TrimSpace(statusMsg) != "" {
+		ui.Box(c).FillWidth().Background(th.Surface).Border(1, th.Border).Radius(10).Clip().Children(func() {
+			ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(3).Background(th.Danger)
+			ui.Row(c).FillWidth().Padding(12, 16, 12, 18).AlignItems(ui.Center).Gap(8).Children(func() {
+				renderStatusDot(c, th.Danger)
+				ui.Text(c, statusMsg).FontSize(12.5).TextColor(th.Danger).Grow(1).Shrink(1)
+			})
+		})
+	}
 }
 
-func (a *AppUI) viewOverviewEmpty(c *ui.Context, busy bool, busyMsg string) {
+func (a *AppUI) viewOverviewEmpty(c *ui.Context, busy bool, busyMsg, statusMsg string, statusIsErr bool) {
 	th := c.Theme()
+	ft := FolioTokens(th.Dark)
+
 	ui.Column(c).Fill().Center().Padding(32).Children(func() {
-		ui.Column(c).Width(500).Padding(40, 36).Gap(16).Center().
-			Background(th.Surface).Border(1, th.Border).Radius(14).Children(func() {
+		ui.Column(c).Width(520).Padding(36, 32).Gap(16).Center().
+			Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 			if busy {
-				components.Spinner(c, components.SpinnerRing).Width(32).Height(32)
-				ui.Text(c, busyMsg).FontSize(15).Bold().TextColor(th.Text)
+				components.Spinner(c, components.SpinnerRing).Width(28).Height(28)
+				msg := busyMsg
+				if msg == "" {
+					msg = "正在解析文本..."
+				}
+				ui.Text(c, msg).FontSize(15).FontWeight(500).TextColor(th.Text)
 				return
 			}
 
-			components.Icon(c, lucide.Upload()).Width(38).Height(38).TextColor(th.Accent)
-			ui.Text(c, "拖入 TXT 小说或书籍文件夹").FontSize(18).Bold().TextColor(th.Text)
-			ui.Text(c, "自动识别 UTF-8 / GBK / GB18030 / Big5 / UTF-16 编码与中英文章节，与原版 EasyPub 生成字节级对齐的 EPUB 2.0。").
-				FontSize(12.5).LineHeight(1.55).TextColor(th.TextMuted).TextAlign(ui.Center)
+			ui.Row(c).Width(40).Height(40).Center().
+				Background(ft.Raised).Border(1, th.Border).Radius(8).Children(func() {
+				components.Icon(c, lucide.Upload()).Width(18).Height(18).TextColor(th.TextMuted)
+			})
 
-			ui.Row(c).Gap(10).PaddingTop(8).Children(func() {
-				if components.Button(c, "选择 TXT 文件", components.ButtonPrimary).Height(34).FontSize(13).Clicked() {
+			ui.Text(c, "拖入 TXT 小说或书籍文件夹").FontSize(18).FontWeight(500).TextColor(th.Text)
+			ui.Text(c, "自动探测 UTF-8 / GBK / GB18030 / Big5 / UTF-16 编码并切分章节，生成标准 EPUB 2.0 与 MOBI6").
+				FontSize(13).LineHeight(1.55).TextColor(th.TextMuted).TextAlign(ui.Center)
+
+			ui.Row(c).Gap(8).PaddingTop(4).Children(func() {
+				if components.Button(c, "选择 TXT 文件", components.ButtonPrimary).Height(32).PaddingX(14).FontSize(13).Clicked() {
 					a.pickTxtFileAsync()
 				}
-				if components.Button(c, "前往批量转换", components.ButtonOutline).Height(34).FontSize(13).Clicked() {
+				if components.Button(c, "批量转换", components.ButtonOutline).Height(32).PaddingX(14).FontSize(13).Clicked() {
 					a.setActivePage(PageBatch)
 				}
 			})
 
-			ui.Row(c).Gap(8).PaddingTop(8).Children(func() {
-				components.Badge(c, "拖入单文件 · 进入单本精修", components.BadgeOptions{Tone: components.BadgeNeutral})
-				components.Badge(c, "拖入目录 · 自动批量转换", components.BadgeOptions{Tone: components.BadgeNeutral})
-			})
+			if statusIsErr && strings.TrimSpace(statusMsg) != "" {
+				ui.Row(c).FillWidth().Padding(10, 12).AlignItems(ui.Center).Gap(8).
+					Background(ft.DangerSoft).Radius(8).Children(func() {
+					renderStatusDot(c, th.Danger)
+					ui.Text(c, statusMsg).FontSize(12).TextColor(th.Danger).Grow(1).Shrink(1)
+				})
+			}
+
+			ui.Divider(c)
+			ui.Text(c, "拖入单文件进入单本精修 · 拖入文件夹自动进入批量转换").
+				Font(folioMonoFont).FontSize(11.5).TextColor(th.TextMuted).TextAlign(ui.Center)
 		})
 	})
 }

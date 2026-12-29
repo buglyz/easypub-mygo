@@ -11,6 +11,7 @@ import (
 
 func (a *AppUI) viewBatchPage(c *ui.Context) {
 	th := c.Theme()
+	ft := FolioTokens(th.Dark)
 
 	a.WS.Lock()
 	inDir := a.WS.BatchInputDir
@@ -27,33 +28,42 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 	copy(items, bp.Items)
 	a.WS.Unlock()
 
-	ui.Scroll(c).Fill().Padding(24, 32).Children(func() {
+	ui.Scroll(c).Fill().Padding(24).Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(860).Gap(18).Children(func() {
-				// 配置卡片
-				ui.Column(c).FillWidth().Padding(22).Gap(14).
-					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-						sectionLabel(c, "批量目录参数")
-						if running {
-							components.Badge(c, fmt.Sprintf("转换中 %d / %d", bp.Done, bp.Total), components.BadgeOptions{
-								Tone: components.BadgeAccent,
-							})
-						} else if bp.CanceledFlag {
-							components.Badge(c, "已取消", components.BadgeOptions{Tone: components.BadgeWarning})
-						}
+			ui.Column(c).FillWidth().MaxWidth(840).Gap(16).Children(func() {
+				// 页面标题行
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).PaddingX(4).Children(func() {
+					ui.Column(c).Gap(2).Children(func() {
+						ui.Text(c, "批量目录转换").FontSize(16).FontWeight(500).TextColor(th.Text)
+						ui.Text(c, "扫描目录下全部 .txt / .utf8 / .gbk 文件并发生成 EPUB").FontSize(12).TextColor(th.TextMuted)
 					})
+					if running {
+						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+							components.Spinner(c, components.SpinnerRing).Width(14).Height(14)
+							ui.Text(c, fmt.Sprintf("转换中 %d / %d", bp.Done, bp.Total)).
+								Font(folioMonoFont).FontSize(12).FontFeatures("tnum").TextColor(th.Text)
+						})
+					} else if bp.CanceledFlag {
+						ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+							renderStatusDot(c, th.Warning)
+							ui.Text(c, "已取消").FontSize(12).TextColor(th.Warning)
+						})
+					}
+				})
 
-					fieldRow(c, "输入目录（自动扫描 .txt / .utf8 / .gbk）", func() {
+				// 参数配置卡片
+				ui.Column(c).FillWidth().Padding(20).Gap(16).
+					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
+					fieldRowWithHint(c, "输入目录", "支持直接拖入文件夹到窗口", func() {
 						ui.Row(c).FillWidth().Gap(8).Children(func() {
-							box := components.TextBox(c, &inDir, components.TextBoxOptions{}).Grow(1).Shrink(1).
-								Placeholder("也可直接拖入一个包含 TXT 的文件夹到窗口").Disabled(running)
+							box := components.TextBox(c, &inDir, components.TextBoxOptions{}).
+								Grow(1).Shrink(1).Placeholder("选择包含 TXT 的目录").Disabled(running)
 							if box.Changed() {
 								a.WS.Lock()
 								a.WS.BatchInputDir = inDir
 								a.WS.Unlock()
 							}
-							if components.Button(c, "选择目录", components.ButtonOutline).Height(32).FontSize(12).Disabled(running).Clicked() {
+							if components.Button(c, "选择目录", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12).Disabled(running).Clicked() {
 								a.pickDirectoryAsync("选择 TXT 输入目录", func(dir string) {
 									a.WS.Lock()
 									a.WS.BatchInputDir = dir
@@ -67,15 +77,16 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 						})
 					})
 
-					fieldRow(c, "输出目录（留空默认输出到输入目录）", func() {
+					fieldRowWithHint(c, "输出目录", "留空则输出到输入目录", func() {
 						ui.Row(c).FillWidth().Gap(8).Children(func() {
-							box := components.TextBox(c, &outDir, components.TextBoxOptions{}).Grow(1).Shrink(1).Disabled(running)
+							box := components.TextBox(c, &outDir, components.TextBoxOptions{}).
+								Grow(1).Shrink(1).Placeholder("默认与输入目录相同").Disabled(running)
 							if box.Changed() {
 								a.WS.Lock()
 								a.WS.BatchOutputDir = outDir
 								a.WS.Unlock()
 							}
-							if components.Button(c, "选择目录", components.ButtonOutline).Height(32).FontSize(12).Disabled(running).Clicked() {
+							if components.Button(c, "选择目录", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12).Disabled(running).Clicked() {
 								a.pickDirectoryAsync("选择 EPUB 输出目录", func(dir string) {
 									a.WS.Lock()
 									a.WS.BatchOutputDir = dir
@@ -86,18 +97,19 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 						})
 					})
 
-					ui.Row(c).FillWidth().Gap(14).Children(func() {
-						ui.Column(c).Grow(1).Shrink(1).Gap(5).Children(func() {
-							ui.Text(c, "统一作者（选填）").FontSize(12).TextColor(th.Text)
-							box := components.TextBox(c, &author, components.TextBoxOptions{}).FillWidth().Disabled(running)
+					ui.Row(c).FillWidth().Gap(16).Children(func() {
+						ui.Column(c).Grow(1).Shrink(1).Gap(6).Children(func() {
+							ui.Text(c, "统一作者").FontSize(12).TextColor(ft.Secondary)
+							box := components.TextBox(c, &author, components.TextBoxOptions{}).
+								FillWidth().Placeholder("选填").Disabled(running)
 							if box.Changed() {
 								a.WS.Lock()
 								a.WS.BatchAuthor = author
 								a.WS.Unlock()
 							}
 						})
-						ui.Column(c).Width(160).Gap(5).Children(func() {
-							ui.Text(c, "并发线程数").FontSize(12).TextColor(th.Text)
+						ui.Column(c).Width(160).Gap(6).Children(func() {
+							ui.Text(c, "并发线程数").FontSize(12).TextColor(ft.Secondary)
 							jf := float64(jobs)
 							n := components.NumberInput(c, &jf, 1, 32, 1)
 							n.FillWidth().Disabled(running)
@@ -109,8 +121,10 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 						})
 					})
 
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).PaddingTop(4).Children(func() {
-						ui.Row(c).Gap(18).AlignItems(ui.Center).Children(func() {
+					ui.Divider(c)
+
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Wrap().Children(func() {
+						ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 							if components.Checkbox(c, &skipExist, "跳过已存在的 EPUB").Disabled(running).Changed() {
 								a.WS.Lock()
 								a.WS.BatchSkipExist = skipExist
@@ -125,18 +139,18 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 
 						ui.Row(c).Gap(8).Children(func() {
 							if !running && bp.OutputDir != "" && len(items) > 0 {
-								if components.Button(c, "打开输出目录", components.ButtonOutline).Height(32).FontSize(12.5).Clicked() {
+								if components.Button(c, "打开输出目录", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12).Clicked() {
 									if err := OpenInExplorer(bp.OutputDir); err != nil {
 										a.WS.SetToast("打开目录失败: "+err.Error(), true)
 									}
 								}
 							}
 							if running {
-								if components.Button(c, "取消任务", components.ButtonOutline).Height(32).FontSize(12.5).Clicked() {
+								if components.Button(c, "取消任务", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12).Clicked() {
 									a.WS.CancelBatch()
 								}
 							} else {
-								if components.Button(c, "开始批量转换", components.ButtonPrimary).Height(32).FontSize(12.5).
+								if components.Button(c, "开始批量转换", components.ButtonPrimary).Height(32).PaddingX(14).FontSize(12.5).
 									Disabled(strings.TrimSpace(inDir) == "" || task.Busy()).Clicked() {
 									a.WS.StartBatchAsync()
 								}
@@ -155,47 +169,54 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 						}
 						components.Progress(c, ratio).FillWidth()
 
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-							ui.Row(c).Gap(8).Children(func() {
-								components.Badge(c, fmt.Sprintf("总计 %d", bp.Total), components.BadgeOptions{Tone: components.BadgeNeutral})
-								components.Badge(c, fmt.Sprintf("成功 %d", bp.Succeeded), components.BadgeOptions{Tone: components.BadgeSuccess})
+						// 静默等宽统计行
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Wrap().Children(func() {
+							ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+								a.batchMetric(c, th.TextMuted, fmt.Sprintf("总计 %d", bp.Total))
+								a.batchMetric(c, th.Success, fmt.Sprintf("成功 %d", bp.Succeeded))
 								if bp.Skipped > 0 {
-									components.Badge(c, fmt.Sprintf("跳过 %d", bp.Skipped), components.BadgeOptions{Tone: components.BadgeNeutral})
+									a.batchMetric(c, th.TextMuted, fmt.Sprintf("跳过 %d", bp.Skipped))
 								}
 								if bp.Canceled > 0 {
-									components.Badge(c, fmt.Sprintf("取消 %d", bp.Canceled), components.BadgeOptions{Tone: components.BadgeWarning})
+									a.batchMetric(c, th.Warning, fmt.Sprintf("取消 %d", bp.Canceled))
 								}
 								if bp.Failed > 0 {
-									components.Badge(c, fmt.Sprintf("失败 %d", bp.Failed), components.BadgeOptions{Tone: components.BadgeDanger})
+									a.batchMetric(c, th.Danger, fmt.Sprintf("失败 %d", bp.Failed))
 								}
 							})
 							if !running && bp.Duration > 0 {
-								ui.Text(c, fmt.Sprintf("耗时 %d ms", bp.Duration)).FontSize(11.5).TextColor(th.TextMuted)
+								ui.Text(c, fmt.Sprintf("耗时 %d ms", bp.Duration)).
+									Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(th.TextMuted)
 							}
 						})
 
 						if bp.LastError != "" {
-							ui.Text(c, bp.LastError).FontSize(12).TextColor(th.Danger)
+							ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).
+								Background(ft.DangerSoft).Radius(8).Children(func() {
+								renderStatusDot(c, th.Danger)
+								ui.Text(c, bp.LastError).FontSize(12).TextColor(th.Danger).Grow(1).Shrink(1)
+							})
 						}
 
 						if len(items) > 0 {
 							a.batchListState.Key = func(i int) any { return items[i].Input }
 							components.List(c, &a.batchListState, len(items), func(i int) {
 								it := items[i]
-								ui.Row(c).FillWidth().Padding(7, 10).AlignItems(ui.Center).
-									Justify(ui.SpaceBetween).Gap(10).Children(func() {
-									ui.Text(c, it.FileName).FontSize(12.5).TextColor(th.Text).Grow(1).Shrink(1).TruncateMiddle()
+								ui.Row(c).FillWidth().Padding(8, 12).AlignItems(ui.Center).
+									Justify(ui.SpaceBetween).Gap(12).Children(func() {
+									ui.Text(c, it.FileName).FontSize(13).TextColor(th.Text).Grow(1).Shrink(1).TruncateMiddle()
 									switch it.Status {
 									case "ok":
-										ui.Text(c, fmt.Sprintf("%s · %d 章", it.Encoding, it.Chapters)).FontSize(11.5).TextColor(th.TextMuted)
-										components.Badge(c, "成功", components.BadgeOptions{Tone: components.BadgeSuccess})
+										ui.Text(c, fmt.Sprintf("%s · %d 章", it.Encoding, it.Chapters)).
+											Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(th.TextMuted)
+										a.batchMetric(c, th.Success, "成功")
 									case "skipped":
-										components.Badge(c, "已跳过", components.BadgeOptions{Tone: components.BadgeNeutral})
+										a.batchMetric(c, th.TextMuted, "已跳过")
 									case "canceled":
-										components.Badge(c, "已取消", components.BadgeOptions{Tone: components.BadgeWarning})
+										a.batchMetric(c, th.Warning, "已取消")
 									default:
 										ui.Text(c, it.Error).FontSize(11.5).TextColor(th.Danger).MaxWidth(260).TruncateMiddle()
-										components.Badge(c, "失败", components.BadgeOptions{Tone: components.BadgeDanger})
+										a.batchMetric(c, th.Danger, "失败")
 									}
 								})
 							}).FillWidth().Height(280).Border(1, th.Border).Radius(8)
@@ -204,5 +225,13 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 				}
 			})
 		})
+	})
+}
+
+func (a *AppUI) batchMetric(c *ui.Context, dotColor ui.Color, text string) {
+	th := c.Theme()
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+		renderStatusDot(c, dotColor)
+		ui.Text(c, text).Font(folioMonoFont).FontSize(12).FontFeatures("tnum").TextColor(th.Text)
 	})
 }

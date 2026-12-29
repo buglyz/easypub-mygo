@@ -113,6 +113,20 @@ func TestDetect_ReturnsChapterTitles(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "第1章 开端") {
 		t.Errorf("response 缺章节: %s", rec.Body.String())
 	}
+	var resp struct {
+		Count  int      `json:"count"`
+		Titles []string `json:"titles"`
+		Sample struct {
+			Title      string   `json:"title"`
+			Paragraphs []string `json:"paragraphs"`
+		} `json:"sample"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if resp.Sample.Title == "" || len(resp.Sample.Paragraphs) == 0 {
+		t.Errorf("response 缺实时版心预览 sample: %+v", resp.Sample)
+	}
 }
 
 func TestDetect_SplitByCount(t *testing.T) {

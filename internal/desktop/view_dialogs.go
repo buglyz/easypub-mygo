@@ -28,13 +28,15 @@ func (a *AppUI) viewInsertChapterDialog(c *ui.Context) {
 	components.Dialog(c, &open, components.DialogOptions{
 		Label: "手动插入章节",
 	}, func(panel ui.Element) {
-		panel.Width(420).Padding(22).Children(func() {
-			ui.Column(c).FillWidth().Gap(12).Children(func() {
-				ui.Text(c, "手动按行号插入新章节").FontSize(15).Bold().TextColor(th.Text)
-				ui.Text(c, fmt.Sprintf("输入 1 ~ %d 之间的原始行号，系统会自动重算相邻章节区间。", totalLines)).
-					FontSize(12).TextColor(th.TextMuted)
+		panel.Width(420).Padding(24).Children(func() {
+			ui.Column(c).FillWidth().Gap(16).Children(func() {
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Text(c, "按行号插入新章节").FontSize(15).FontWeight(500).TextColor(th.Text)
+					ui.Text(c, fmt.Sprintf("输入 1–%d 之间的原始行号，相邻章节区间将自动重算", totalLines)).
+						FontSize(12).TextColor(th.TextMuted)
+				})
 
-				fieldRow(c, "起始行号（1-based）", func() {
+				fieldRowWithHint(c, "起始行号", "从 1 开始计数", func() {
 					box := components.TextBox(c, &lineStr, components.TextBoxOptions{}).FillWidth().Placeholder("例如 128")
 					if box.Changed() {
 						a.WS.Lock()
@@ -43,8 +45,8 @@ func (a *AppUI) viewInsertChapterDialog(c *ui.Context) {
 					}
 				})
 
-				fieldRow(c, "章节标题（留空默认取该行内容）", func() {
-					box := components.TextBox(c, &title, components.TextBoxOptions{}).FillWidth().Placeholder("例如 第二章 新的起点")
+				fieldRowWithHint(c, "章节标题", "留空则取该行内容", func() {
+					box := components.TextBox(c, &title, components.TextBoxOptions{}).FillWidth().Placeholder("例如 第2章 新的起点")
 					if box.Changed() {
 						a.WS.Lock()
 						a.WS.InsertTitle = title
@@ -52,11 +54,11 @@ func (a *AppUI) viewInsertChapterDialog(c *ui.Context) {
 					}
 				})
 
-				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).PaddingTop(6).Children(func() {
-					if components.Button(c, "取消", components.ButtonOutline).Clicked() {
+				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).PaddingTop(4).Children(func() {
+					if components.Button(c, "取消", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12.5).Clicked() {
 						open = false
 					}
-					if components.Button(c, "插入章节", components.ButtonPrimary).Clicked() {
+					if components.Button(c, "插入章节", components.ButtonPrimary).Height(32).PaddingX(14).FontSize(12.5).Clicked() {
 						lineNo, err := strconv.Atoi(strings.TrimSpace(lineStr))
 						if err != nil {
 							a.WS.SetToast("请输入有效的整数行号", true)
@@ -122,19 +124,20 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 	}
 
 	th := c.Theme()
+	ft := FolioTokens(th.Dark)
 	dirty := false
 
 	components.Dialog(c, &open, components.DialogOptions{
 		Label: "分章规则设置",
 	}, func(panel ui.Element) {
-		panel.Width(540).MaxHeight(620).Padding(22).Children(func() {
-			ui.Column(c).FillWidth().Gap(12).Children(func() {
-				ui.Text(c, "章节识别与段落规则").FontSize(16).Bold().TextColor(th.Text)
+		panel.Width(540).MaxHeight(620).Padding(24).Children(func() {
+			ui.Column(c).FillWidth().Gap(16).Children(func() {
+				ui.Text(c, "章节识别与段落规则").FontSize(16).FontWeight(500).TextColor(th.Text)
 
 				ui.Scroll(c).FillWidth().MaxHeight(460).Children(func() {
-					ui.Column(c).FillWidth().Gap(12).PaddingRight(6).Children(func() {
+					ui.Column(c).FillWidth().Gap(12).PaddingRight(8).Children(func() {
 						modeOptions := []components.NativeSelectOption[string]{
-							{Value: "auto", Label: "自动识别（推荐）"},
+							{Value: "auto", Label: "自动识别"},
 							{Value: "simple", Label: "简易三段式正则"},
 							{Value: "full", Label: "完整正则表达式"},
 							{Value: "count", Label: "按固定字数切分"},
@@ -150,22 +153,22 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 
 						switch split.Mode {
 						case "simple":
-							ui.Row(c).FillWidth().Gap(10).Children(func() {
-								ui.Column(c).Grow(1).Gap(4).Children(func() {
-									ui.Text(c, "前段标识").FontSize(12).TextColor(th.Text)
+							ui.Row(c).FillWidth().Gap(12).Children(func() {
+								ui.Column(c).Grow(1).Gap(6).Children(func() {
+									ui.Text(c, "前段标识").FontSize(12).TextColor(ft.Secondary)
 									if components.TextBox(c, &split.SimpleRegP1, components.TextBoxOptions{}).FillWidth().Changed() {
 										dirty = true
 									}
 								})
-								ui.Column(c).Grow(1).Gap(4).Children(func() {
-									ui.Text(c, "尾段标识").FontSize(12).TextColor(th.Text)
+								ui.Column(c).Grow(1).Gap(6).Children(func() {
+									ui.Text(c, "尾段标识").FontSize(12).TextColor(ft.Secondary)
 									if components.TextBox(c, &split.SimpleRegP3, components.TextBoxOptions{}).FillWidth().Changed() {
 										dirty = true
 									}
 								})
 							})
 							numOpts := []components.NativeSelectOption[int]{
-								{Value: 0, Label: "阿拉伯/中文数字混合"},
+								{Value: 0, Label: "阿拉伯 / 中文数字混合"},
 								{Value: 1, Label: "仅中文数字"},
 								{Value: 2, Label: "仅阿拉伯数字"},
 							}
@@ -176,7 +179,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 									dirty = true
 								}
 							})
-							fieldRow(c, "扩展尾段（选填）", func() {
+							fieldRowWithHint(c, "扩展尾段", "选填", func() {
 								if components.TextBox(c, &split.SimpleRegExt, components.TextBoxOptions{}).FillWidth().Changed() {
 									dirty = true
 								}
@@ -194,7 +197,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 							if len(presets.FullRegs) > 0 {
 								chosen := ""
 								pOpts := make([]components.NativeSelectOption[string], 0, len(presets.FullRegs)+1)
-								pOpts = append(pOpts, components.NativeSelectOption[string]{Value: "", Label: "快速套用预置正则..."})
+								pOpts = append(pOpts, components.NativeSelectOption[string]{Value: "", Label: "快速套用预置正则"})
 								for _, r := range presets.FullRegs {
 									pOpts = append(pOpts, components.NativeSelectOption[string]{Value: r, Label: r})
 								}
@@ -218,10 +221,10 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 							})
 						}
 
-						fieldRow(c, "附加章节正则（每行一条）", func() {
+						fieldRowWithHint(c, "附加章节正则", "每行一条", func() {
 							addBox := components.TextBox(c, &addRegText, components.TextBoxOptions{
 								Multiline: true,
-							}).FillWidth().Height(68)
+							}).FillWidth().Height(72)
 							if addBox.Changed() {
 								a.WS.Lock()
 								a.WS.AdditionalRegText = addRegText
@@ -262,11 +265,11 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 				}
 
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).PaddingTop(4).Children(func() {
-					if components.Button(c, "关闭", components.ButtonOutline).Clicked() {
+					if components.Button(c, "关闭", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12.5).Clicked() {
 						open = false
 					}
 					if hasBook {
-						if components.Button(c, "应用并重新识别章节", components.ButtonPrimary).Disabled(busy).Clicked() {
+						if components.Button(c, "应用并重新识别", components.ButtonPrimary).Height(32).PaddingX(14).FontSize(12.5).Disabled(busy).Clicked() {
 							open = false
 							a.WS.RedetectChaptersAsync()
 						}

@@ -9,8 +9,7 @@ import (
 	"github.com/buglyz/easypub-mygo/internal/desktop"
 	"github.com/egoist/mygo"
 	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
-	"github.com/oneo-me/onevra/source/theme"
+	"github.com/oneo-me/onevra/source/shells/plain"
 )
 
 // version 通过 -ldflags "-X main.version=..." 注入。
@@ -27,7 +26,7 @@ func main() {
 	})
 	appUI = desktop.NewAppUI(ws)
 
-	// 默认使用 Onevra 温暖浅色主题，可在左下角一键切换深色。
+	// 默认采用方向 C（澄明单轨流）浅色石墨主题，可在顶栏一键切换深色。
 	mygo.Theme.SetSource(mygo.ThemeLight)
 
 	// 接收 macOS Finder「打开方式」与拖放文件到 Dock 图标事件；
@@ -51,24 +50,19 @@ func main() {
 	})
 
 	mygo.App.WhenReady(func() {
-		shell := sidebar.NewShell(sidebar.ShellOptions{
-			Title:              "EasyPub",
-			Width:              1160,
-			Height:             780,
-			MinWidth:           920,
-			MinHeight:          640,
-			StateKey:           "easypub-sidebar-window",
-			LeftWidth:          208,
-			LeftMinWidth:       176,
-			LeftMaxWidth:       260,
-			LeftToggleTrailing: true,
-			Theme:              theme.Onevra,
-			LeftHeader:         appUI.BuildLeftHeader,
-			Left:               appUI.BuildSidebar,
-			LeftToolbar:        appUI.BuildLeftToolbar,
-			ContentTitle:       appUI.BuildContentTitle,
-			Content:            appUI.BuildContent,
-			Toasts:             components.ToastOptions{},
+		shell := plain.NewShell(plain.ShellOptions{
+			Title:               "EasyPub",
+			Width:               1160,
+			Height:              780,
+			MinWidth:            920,
+			MinHeight:           640,
+			StateKey:            "easypub-folio-window",
+			Theme:               desktop.ClearFolioTheme,
+			ContentBehindHeader: true,
+			HeaderLeading:       appUI.BuildHeaderLeading,
+			HeaderActions:       appUI.BuildHeaderActions,
+			Content:             appUI.BuildContent,
+			Toasts:              components.ToastOptions{},
 		})
 		appUI.AttachWindow(shell.Window())
 

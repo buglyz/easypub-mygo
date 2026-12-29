@@ -16,7 +16,6 @@ import (
 	"github.com/buglyz/easypub-mygo/internal/batch"
 	"github.com/buglyz/easypub-mygo/internal/txt"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/theme"
 )
 
 var minimalPNG = []byte{
@@ -235,25 +234,19 @@ func TestHeadlessNativeUIRender(t *testing.T) {
 	ws := NewWorkspace(svc, nil)
 	appUI := NewAppUI(ws)
 
-	renderFrame := func() {
+	renderFrame := func(dark bool) {
+		appUI.darkMode = dark
 		img := ui.Render(func(c *ui.Context) {
-			theme.Apply(c)
-			ui.Row(c).Fill().Children(func() {
-				ui.Column(c).Width(208).FillHeight().Children(func() {
-					appUI.BuildLeftHeader(c)
-					ui.Box(c).FillWidth().Grow(1).Children(func() {
-						appUI.BuildSidebar(c)
+			c.SetTheme(ClearFolioPalette(dark))
+			ui.Box(c).Fill().Children(func() {
+				appUI.BuildContent(c)
+				ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(48).
+					Padding(6, 8, 6, 8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Clip().Children(func() {
+						appUI.BuildHeaderLeading(c)
 					})
-					ui.Row(c).FillWidth().Height(36).PaddingX(8).Children(func() {
-						appUI.BuildLeftToolbar(c)
-					})
-				})
-				ui.Column(c).Grow(1).FillHeight().Children(func() {
-					ui.Row(c).FillWidth().Height(40).PaddingX(16).AlignItems(ui.Center).Children(func() {
-						appUI.BuildContentTitle(c)
-					})
-					ui.Box(c).FillWidth().Grow(1).Children(func() {
-						appUI.BuildContent(c)
+					ui.Row(c).Shrink(0).Gap(4).Children(func() {
+						appUI.BuildHeaderActions(c)
 					})
 				})
 			})
@@ -263,13 +256,25 @@ func TestHeadlessNativeUIRender(t *testing.T) {
 		}
 	}
 
-	// 1. 空态遍历 5 个页面
+	// 1. 空态遍历 5 个页面（浅色与深色）
 	for _, p := range []string{PageOverview, PageChapters, PageStyle, PageBatch, PageSettings} {
 		ws.ActivePage = p
-		renderFrame()
+		renderFrame(false)
+		renderFrame(true)
 	}
 
-	// 2. 加载书籍后遍历全部页面与双预览模式
+	// 2. 加载中与错误态渲染
+	ws.ActivePage = PageOverview
+	ws.Task = TaskLoading
+	ws.BusyMessage = "正在解析文本..."
+	renderFrame(false)
+	ws.Task = TaskIdle
+	ws.StatusMessage = "读取文件失败"
+	ws.StatusIsError = true
+	renderFrame(false)
+	ws.StatusIsError = false
+
+	// 3. 加载书籍后遍历全部页面、双预览模式与深浅色主题
 	txtPath := filepath.Join(dir, "ui.txt")
 	if err := os.WriteFile(txtPath, []byte("第1章 初遇\n　　正文内容。\n第2章 重逢\n　　更多内容。\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -288,6 +293,7 @@ func TestHeadlessNativeUIRender(t *testing.T) {
 	}
 	ws.Book = book
 	ws.Title = book.InferredTitle
+	ws.Author = "沈墨"
 	ws.Chapters = chs
 	ws.SelectedChapID = chs[0].ID
 	ws.Preview = prev
@@ -295,18 +301,19 @@ func TestHeadlessNativeUIRender(t *testing.T) {
 	for _, p := range []string{PageOverview, PageChapters, PageStyle, PageBatch, PageSettings} {
 		ws.ActivePage = p
 		appUI.previewModeTab = 0
-		renderFrame()
+		renderFrame(false)
+		renderFrame(true)
 	}
 	ws.ActivePage = PageChapters
 	appUI.previewModeTab = 1
-	renderFrame()
+	renderFrame(false)
 
-	// 3. 分章规则弹窗与插章弹窗渲染
+	// 4. 分章规则弹窗与插章弹窗渲染
 	ws.ShowSplitRuleDialog = true
-	renderFrame()
+	renderFrame(false)
 	ws.ShowSplitRuleDialog = false
 	ws.ShowInsertDialog = true
-	renderFrame()
+	renderFrame(false)
 }
 
 // TestTaskStateMutualExclusion 覆盖"单本转换与批量转换互斥"：

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"log"
 	"net"
@@ -457,11 +458,45 @@ func detectHandler(req *detectReq, text, encoding string) (map[string]interface{
 	if encoding == "" {
 		encoding = "UTF-8"
 	}
-	return map[string]interface{}{
+	res := map[string]interface{}{
 		"count":    count,
 		"titles":   titles,
 		"encoding": encoding,
-	}, nil
+	}
+	if sampleTitle, sampleParas := extractDetectSample(chapters); len(sampleParas) > 0 {
+		res["sample"] = map[string]interface{}{
+			"title":      sampleTitle,
+			"paragraphs": sampleParas,
+		}
+	}
+	return res, nil
+}
+
+// extractDetectSample 提取首个含正文的章节前若干段纯文本，供 WebUI 实时版心预览。
+func extractDetectSample(chapters []txt.Chapter) (string, []string) {
+	const maxParas = 4
+	const maxParaRunes = 280
+	for _, c := range chapters {
+		paras := make([]string, 0, maxParas)
+		for _, raw := range c.Body {
+			p := strings.TrimSpace(html.UnescapeString(raw))
+			if p == "" {
+				continue
+			}
+			paras = append(paras, truncateRunes(p, maxParaRunes))
+			if len(paras) >= maxParas {
+				break
+			}
+		}
+		if len(paras) > 0 {
+			title := strings.TrimSpace(c.Title)
+			if title == "" {
+				title = "首章正文"
+			}
+			return title, paras
+		}
+	}
+	return "", nil
 }
 
 // buildTxtOverrides 从请求构造 txt.Options，并做范围校验。

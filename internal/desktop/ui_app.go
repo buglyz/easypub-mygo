@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/icons/lucide"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
+	"github.com/oneo-me/onevra/source/shells/plain"
 )
 
 const (
@@ -19,13 +19,12 @@ const (
 	PageSettings = "settings"
 )
 
-// AppUI 持有侧边导航工作台的布局参数、控件状态与窗口引用。
+// AppUI 持有方向 C（澄明单轨流）顶栏单轨工作台的布局参数、控件状态与窗口引用。
 type AppUI struct {
 	WS  *Workspace
 	Win *mygo.Window
 
 	chaptersSplitWidth float32
-	styleSplitWidth    float32
 
 	chapterListState components.ListState
 	selectedChapIdx  int
@@ -45,8 +44,7 @@ type AppUI struct {
 func NewAppUI(ws *Workspace) *AppUI {
 	return &AppUI{
 		WS:                 ws,
-		chaptersSplitWidth: 290,
-		styleSplitWidth:    330,
+		chaptersSplitWidth: 280,
 		selectedChapIdx:    -1,
 	}
 }
@@ -98,173 +96,229 @@ func (a *AppUI) Invalidate() {
 	a.Win.Invalidate()
 }
 
-// BuildLeftHeader 渲染侧边栏顶部应用品牌标识。
-func (a *AppUI) BuildLeftHeader(c *ui.Context) {
+// BuildHeaderLeading 渲染顶栏左侧品牌标识、当前文件名与居中三步流程导航。
+func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 	th := c.Theme()
-	ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-		components.Icon(c, lucide.Book()).Width(15).Height(15).TextColor(th.Accent)
-		ui.Text(c, "EasyPub").FontSize(13).Bold().TextColor(th.Text)
-	})
-}
+	ft := FolioTokens(th.Dark)
 
-// BuildSidebar 渲染左侧导航栏（单本制作 / 效率与配置）。
-func (a *AppUI) BuildSidebar(c *ui.Context) {
-	th := c.Theme()
 	a.WS.Lock()
 	active := a.WS.ActivePage
+	book := a.WS.Book
 	chapCount := 0
 	for _, ch := range a.WS.Chapters {
 		if ch.State == "normal" {
 			chapCount++
 		}
 	}
-	batchRunning := a.WS.Task == TaskBatch
-	batchDone := a.WS.Batch.Done
-	batchTotal := a.WS.Batch.Total
 	a.WS.Unlock()
 
-	ui.Scroll(c).Fill().Padding(sidebar.HeaderHeight(c)+6, 10, 12, 10).Children(func() {
-		components.Sidebar(c).FillWidth().Children(func() {
-			components.SidebarSection(c, "单本制作", func() {
-				if components.SidebarItem(c, "书籍概览", lucide.Book(), active == PageOverview).Clicked() {
-					a.setActivePage(PageOverview)
-				}
-
-				chapItem := components.SidebarItemWithSlots(c, "章节校对", active == PageChapters,
-					func(c *ui.Context, sz float32) {
-						components.Icon(c, lucide.List()).Width(sz).Height(sz)
-					},
-					func(c *ui.Context, _ float32) {
-						if chapCount > 0 {
-							ui.Text(c, fmt.Sprintf("%d", chapCount)).FontSize(11).TextColor(th.TextMuted)
-						}
-					},
-				)
-				if chapItem.Clicked() {
-					a.setActivePage(PageChapters)
-				}
-
-				if components.SidebarItem(c, "排版样式", lucide.Type(), active == PageStyle).Clicked() {
-					a.setActivePage(PageStyle)
-				}
+	ui.Row(c).FillWidth().FillHeight().AlignItems(ui.Center).Gap(12).PaddingLeft(8).Children(func() {
+		// 左侧：平面装帧标 + 产品名 + 当前文件名
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(1).MinWidth(0).Children(func() {
+			ui.Row(c).Width(24).Height(24).Center().
+				Background(th.Surface).Border(1, ft.BorderStrong).Radius(6).Shrink(0).Children(func() {
+				components.Icon(c, lucide.Book()).Width(14).Height(14).TextColor(ft.AccentMark)
 			})
-
-			components.SidebarSection(c, "效率与配置", func() {
-				batchItem := components.SidebarItemWithSlots(c, "批量转换", active == PageBatch,
-					func(c *ui.Context, sz float32) {
-						components.Icon(c, lucide.Layers()).Width(sz).Height(sz)
-					},
-					func(c *ui.Context, _ float32) {
-						if batchRunning && batchTotal > 0 {
-							ui.Text(c, fmt.Sprintf("%d/%d", batchDone, batchTotal)).FontSize(10.5).TextColor(th.Accent)
-						}
-					},
-				)
-				if batchItem.Clicked() {
-					a.setActivePage(PageBatch)
-				}
-
-				if components.SidebarItem(c, "偏好设置", lucide.Settings(), active == PageSettings).Clicked() {
-					a.setActivePage(PageSettings)
-				}
-			})
+			ui.Text(c, "EasyPub").FontSize(14).FontWeight(600).TextColor(th.Text).SingleLine().Shrink(0)
+			if book != nil {
+				ui.Text(c, "·").FontSize(13).TextColor(th.TextMuted).Shrink(0)
+				ui.Text(c, book.FileName).FontSize(12.5).TextColor(th.TextMuted).
+					MaxWidth(160).Shrink(1).TruncateMiddle()
+			}
 		})
+
+		ui.Spacer(c)
+
+		// 中央：单行三步流程分段导航（1 概览 / 2 章节 / 3 排版）
+		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(3).
+			Background(ft.Raised).Border(1, th.Border).Radius(8).Shrink(0).Children(func() {
+			a.folioStepButton(c, "1", "概览", "", active == PageOverview, PageOverview)
+			countLabel := ""
+			if chapCount > 0 {
+				countLabel = fmt.Sprintf("%d", chapCount)
+			}
+			a.folioStepButton(c, "2", "章节", countLabel, active == PageChapters, PageChapters)
+			a.folioStepButton(c, "3", "排版", "", active == PageStyle, PageStyle)
+		})
+
+		ui.Spacer(c)
 	})
 }
 
-// BuildLeftToolbar 渲染侧边栏底部工具条（明暗主题、置顶、保存配置）。
-func (a *AppUI) BuildLeftToolbar(c *ui.Context) {
-	a.WS.Lock()
-	onTop := a.WS.Cfg.Advanced.AlwaysOnTop
-	a.WS.Unlock()
+func (a *AppUI) folioStepButton(c *ui.Context, stepNum, label, meta string, active bool, targetPage string) {
+	th := c.Theme()
+	ft := FolioTokens(th.Dark)
 
-	themeIcon := lucide.Moon()
-	themeTip := "切换深色主题"
-	if a.darkMode {
-		themeIcon = lucide.Sun()
-		themeTip = "切换浅色主题"
+	b := ui.ButtonBase(c).Height(28).PaddingX(12).Radius(6).Label(stepNum + " " + label)
+	bg := ui.Color{}
+	if active {
+		bg = th.Surface
+	} else if b.Pressed() {
+		bg = th.SurfacePressed
+	} else if b.Hovered() {
+		bg = th.SurfaceHover
 	}
-	if sidebar.IconButton(c, themeIcon, themeTip).Clicked() {
-		a.darkMode = !a.darkMode
-		if a.darkMode {
-			mygo.Theme.SetSource(mygo.ThemeDark)
-		} else {
-			mygo.Theme.SetSource(mygo.ThemeLight)
+	border := ui.Color{}
+	if active {
+		border = th.Border
+	}
+	b.Background(bg).Border(1, border).AlignItems(ui.Center).Gap(6).Children(func() {
+		numColor := th.TextMuted
+		if active {
+			numColor = ft.AccentMark
 		}
-	}
+		ui.Text(c, stepNum).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(numColor).SingleLine()
 
-	pinIcon := lucide.Pin()
-	pinTip := "窗口置顶"
-	if onTop {
-		pinIcon = lucide.PinOff()
-		pinTip = "取消置顶"
-	}
-	if sidebar.IconButton(c, pinIcon, pinTip).Clicked() {
-		next := !onTop
-		// 字段级 setter：设置页也改同一字段，两边各自整体写回会互相还原。
-		a.WS.SetAlwaysOnTop(next)
-		if a.Win != nil {
-			a.Win.SetAlwaysOnTop(next)
+		lblColor := ft.Secondary
+		weight := 400
+		if active {
+			lblColor = th.Text
+			weight = 500
 		}
-	}
+		ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(lblColor).SingleLine()
 
-	ui.Spacer(c)
-
-	if sidebar.IconButton(c, lucide.Save(), "保存当前配置到 config.xml").Clicked() {
-		a.saveCurrentConfig()
+		if meta != "" {
+			ui.Text(c, meta).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(th.TextMuted).SingleLine()
+		}
+	})
+	if b.Clicked() {
+		a.setActivePage(targetPage)
 	}
 }
 
-// BuildContentTitle 渲染主内容区顶部简洁标题与全局快捷主按钮。
-func (a *AppUI) BuildContentTitle(c *ui.Context) {
+// BuildHeaderActions 渲染顶栏右侧次级工具图标与全局唯一主按钮。
+func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 	th := c.Theme()
+	ft := FolioTokens(th.Dark)
+
 	a.WS.Lock()
 	active := a.WS.ActivePage
 	book := a.WS.Book
 	task := a.WS.Task
+	onTop := a.WS.Cfg.Advanced.AlwaysOnTop
 	a.WS.Unlock()
 
-	pageTitle := pageTitleFor(active)
 	busy := task.Busy()
+	batchRunning := task == TaskBatch
 
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).PaddingRight(8).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Grow(1).Shrink(1).Children(func() {
-			ui.Text(c, pageTitle).FontSize(13.5).Bold().TextColor(th.Text)
-			if book != nil && active != PageBatch && active != PageSettings {
-				ui.Text(c, "·").TextColor(th.TextMuted)
-				ui.Text(c, book.FileName).FontSize(12).TextColor(th.TextMuted).MaxWidth(280).TruncateMiddle()
+	ui.Row(c).AlignItems(ui.Center).Gap(4).PaddingRight(8).Children(func() {
+		// 批量转换入口（次级图标，运行中带状态点）
+		batchTip := "批量转换"
+		if batchRunning {
+			batchTip = "批量转换（运行中）"
+		}
+		if a.folioHeaderIconBtn(c, lucide.Layers(), batchTip, active == PageBatch, batchRunning).Clicked() {
+			a.setActivePage(PageBatch)
+		}
+
+		// 偏好设置入口
+		if a.folioHeaderIconBtn(c, lucide.Settings(), "偏好设置", active == PageSettings, false).Clicked() {
+			a.setActivePage(PageSettings)
+		}
+
+		// 窗口置顶
+		pinIcon := lucide.Pin()
+		pinTip := "窗口置顶"
+		if onTop {
+			pinIcon = lucide.PinOff()
+			pinTip = "取消置顶"
+		}
+		if a.folioHeaderIconBtn(c, pinIcon, pinTip, onTop, false).Clicked() {
+			next := !onTop
+			a.WS.SetAlwaysOnTop(next)
+			if a.Win != nil {
+				a.Win.SetAlwaysOnTop(next)
+			}
+		}
+
+		// 明暗主题切换
+		themeIcon := lucide.Moon()
+		themeTip := "切换深色模式"
+		if a.darkMode {
+			themeIcon = lucide.Sun()
+			themeTip = "切换浅色模式"
+		}
+		if a.folioHeaderIconBtn(c, themeIcon, themeTip, false, false).Clicked() {
+			a.darkMode = !a.darkMode
+			if a.darkMode {
+				mygo.Theme.SetSource(mygo.ThemeDark)
+			} else {
+				mygo.Theme.SetSource(mygo.ThemeLight)
+			}
+		}
+
+		// 细线分隔
+		ui.Box(c).Width(1).Height(16).MarginX(4).Background(th.Border).Shrink(0)
+
+		// 次级导入按钮
+		if components.Button(c, "导入", components.ButtonOutline).Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
+			a.pickTxtFileAsync()
+		}
+
+		// 全屏唯一主操作：生成 EPUB + 快捷键帽
+		convLabel := "生成 EPUB"
+		if busy {
+			convLabel = "处理中..."
+		}
+		primaryBtn := components.Button(c, "", components.ButtonPrimary).
+			Label(convLabel).Height(28).PaddingX(10).Gap(6).Disabled(book == nil || busy)
+		primaryBtn.Children(func() {
+			ui.Text(c, convLabel).FontSize(12).FontWeight(500).TextColor(th.AccentText).SingleLine()
+			if !busy && book != nil {
+				renderKeycap(c, exportShortcutLabel(), true)
 			}
 		})
-
-		if active == PageOverview || active == PageChapters || active == PageStyle {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
-				if components.Button(c, "导入 TXT", components.ButtonToolbar).Height(26).FontSize(12).Disabled(busy).Clicked() {
-					a.pickTxtFileAsync()
-				}
-				convLabel := "生成 EPUB"
-				if busy {
-					convLabel = "处理中..."
-				}
-				if components.Button(c, convLabel, components.ButtonPrimary).Height(26).FontSize(12).Disabled(book == nil || busy).Clicked() {
-					a.WS.StartConvertAsync()
-				}
-			})
+		if primaryBtn.Clicked() {
+			a.WS.StartConvertAsync()
 		}
 	})
+	_ = ft
 }
 
-// BuildContent 渲染右侧聚焦主画布与辅助弹窗。
+func (a *AppUI) folioHeaderIconBtn(c *ui.Context, icon *ui.SVG, tip string, active bool, showDot bool) ui.Element {
+	th := c.Theme()
+	ft := FolioTokens(th.Dark)
+
+	b := ui.ButtonBase(c).Width(28).Height(28).Radius(6).Label(tip).Center()
+	bg := ui.Color{}
+	fg := th.TextMuted
+	if active {
+		bg = ft.AccentSoft
+		fg = ft.AccentMark
+	} else if b.Pressed() {
+		bg = th.SurfacePressed
+		fg = th.Text
+	} else if b.Hovered() {
+		bg = ft.Raised
+		fg = th.Text
+	}
+	b.Background(bg).Children(func() {
+		components.Icon(c, icon).Width(16).Height(16).TextColor(fg)
+		if showDot {
+			ui.Box(c).Absolute().Top(4).Right(4).Width(5).Height(5).Radius(3).Background(ft.AccentMark)
+		}
+	})
+	components.Tooltip(c, b, tip)
+	return b
+}
+
+// BuildContent 渲染顶栏纸面背景、主内容画布、全局快捷键与弹窗。
 func (a *AppUI) BuildContent(c *ui.Context) {
 	a.flushPendingToast(c)
+	a.registerShortcuts(c)
 
 	th := c.Theme()
 	a.WS.Lock()
 	active := a.WS.ActivePage
 	a.WS.Unlock()
 
-	ui.Column(c).Fill().Background(th.Background).PaddingTop(sidebar.HeaderHeight(c)).Children(func() {
-		ui.Divider(c)
-		ui.Box(c).FillWidth().Grow(1).Children(func() {
+	headerH := plain.HeaderHeight(c)
+	ui.Column(c).Fill().Background(th.Background).Children(func() {
+		// 顶栏实体 Surface 衬底 + 1px 底部分隔细线
+		ui.Box(c).FillWidth().Height(headerH).Shrink(0).
+			Background(th.Surface).BorderWidth(0, 0, 1, 0).BorderColor(th.Border)
+
+		ui.Box(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			switch active {
 			case PageChapters:
 				a.viewChaptersPage(c)
@@ -282,6 +336,33 @@ func (a *AppUI) BuildContent(c *ui.Context) {
 
 	a.viewInsertChapterDialog(c)
 	a.viewSplitRuleDialog(c)
+}
+
+func (a *AppUI) registerShortcuts(c *ui.Context) {
+	c.OnWindowShortcut(ui.Cmd, ui.KeyE, func() {
+		a.WS.Lock()
+		canConvert := a.WS.Book != nil && !a.WS.Task.Busy()
+		a.WS.Unlock()
+		if canConvert {
+			a.WS.StartConvertAsync()
+		}
+	})
+	c.OnWindowShortcut(0, ui.KeyF2, func() {
+		a.WS.Lock()
+		if a.WS.ActivePage == PageChapters && a.WS.EditingChapID == 0 && a.WS.SelectedChapID != 0 {
+			for _, ch := range a.WS.Chapters {
+				if ch.ID == a.WS.SelectedChapID {
+					a.WS.EditingChapID = ch.ID
+					a.WS.EditingChapTitle = ch.Title
+					break
+				}
+			}
+		}
+		a.WS.Unlock()
+	})
+	c.OnWindowShortcut(ui.Cmd, ui.Key1, func() { a.setActivePage(PageOverview) })
+	c.OnWindowShortcut(ui.Cmd, ui.Key2, func() { a.setActivePage(PageChapters) })
+	c.OnWindowShortcut(ui.Cmd, ui.Key3, func() { a.setActivePage(PageStyle) })
 }
 
 func (a *AppUI) setActivePage(page string) {
@@ -354,30 +435,30 @@ func (a *AppUI) coverImageSource() *ui.Bitmap {
 	return bmp
 }
 
-func pageTitleFor(page string) string {
-	switch page {
-	case PageChapters:
-		return "章节校对"
-	case PageStyle:
-		return "排版样式"
-	case PageBatch:
-		return "批量转换"
-	case PageSettings:
-		return "偏好设置"
-	default:
-		return "书籍概览"
-	}
-}
-
 func sectionLabel(c *ui.Context, text string) {
 	th := c.Theme()
-	ui.Text(c, text).FontSize(12.5).Bold().TextColor(th.TextMuted)
+	ui.Text(c, text).FontSize(13).FontWeight(500).TextColor(th.Text)
 }
 
 func fieldRow(c *ui.Context, label string, content func()) {
 	th := c.Theme()
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(th.Text)
+	ft := FolioTokens(th.Dark)
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, label).FontSize(12).TextColor(ft.Secondary)
+		content()
+	})
+}
+
+func fieldRowWithHint(c *ui.Context, label, hint string, content func()) {
+	th := c.Theme()
+	ft := FolioTokens(th.Dark)
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+			ui.Text(c, label).FontSize(12).TextColor(ft.Secondary)
+			if hint != "" {
+				ui.Text(c, hint).FontSize(11.5).TextColor(th.TextMuted)
+			}
+		})
 		content()
 	})
 }
