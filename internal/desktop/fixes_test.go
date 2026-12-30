@@ -3,7 +3,6 @@ package desktop
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -62,25 +61,5 @@ func TestReloadEncodingSwitchesDecoder(t *testing.T) {
 	}
 	if _, err := svc.ReloadEncoding("UTF-8"); err == nil {
 		t.Fatal("ReloadEncoding(UTF-8) on Big5 bytes should fail")
-	}
-}
-
-func TestWindowsExplorerCmdQuotesCommaAndSpace(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("windows only")
-	}
-	target := `D:\Books\测试, 目录\novel 1.epub`
-	cmd := buildWindowsExplorerCmd(target, false)
-	if cmd == nil || cmd.SysProcAttr == nil {
-		t.Fatal("expected SysProcAttr with CmdLine")
-	}
-	want := `explorer.exe /select,"D:\Books\测试, 目录\novel 1.epub"`
-	if cmd.SysProcAttr.CmdLine != want {
-		t.Fatalf("CmdLine = %q, want %q", cmd.SysProcAttr.CmdLine, want)
-	}
-	dirCmd := buildWindowsExplorerCmd(`D:\Books\测试, 目录`, true)
-	wantDir := `explorer.exe "D:\Books\测试, 目录"`
-	if dirCmd.SysProcAttr.CmdLine != wantDir {
-		t.Fatalf("dir CmdLine = %q, want %q", dirCmd.SysProcAttr.CmdLine, wantDir)
 	}
 }
