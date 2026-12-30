@@ -72,8 +72,24 @@ func (s *Service) LoadCoverPreview(path string) (*CoverInfo, error) {
 	}, nil
 }
 
-// LoadTxtFile 读取本地 TXT 文件，缓存解码后的行数据并返回书籍摘要。
+// LoadTxtFile 读取本地 TXT 文件（自动探测编码），缓存解码后的行数据并返回书籍摘要。
 func (s *Service) LoadTxtFile(path string) (*LoadedBook, error) {
+	return s.LoadTxtFileWithEncoding(path, "")
+}
+
+// ReloadEncoding 按指定编码（空字符串或 "auto" 表示重新自动探测）重读当前已打开的 TXT 文件。
+func (s *Service) ReloadEncoding(forcedEncoding string) (*LoadedBook, error) {
+	s.mu.RLock()
+	path := s.currentPath
+	s.mu.RUnlock()
+	if path == "" {
+		return nil, fmt.Errorf("请先导入 TXT 文件")
+	}
+	return s.LoadTxtFileWithEncoding(path, forcedEncoding)
+}
+
+// LoadTxtFileWithEncoding 读取本地 TXT 文件；forcedEncoding 非空时按指定编码严格解码。
+func (s *Service) LoadTxtFileWithEncoding(path, forcedEncoding string) (*LoadedBook, error) {
 	if path == "" {
 		return nil, fmt.Errorf("文件路径为空")
 	}
@@ -85,14 +101,29 @@ func (s *Service) LoadTxtFile(path string) (*LoadedBook, error) {
 		return nil, fmt.Errorf("请选择 TXT 文件而非目录")
 	}
 
-	// 用容错解码：个别坏字节不应该让整本书打不开，解码有损时通过 LossyDecode 提示用户。
 	data, rerr := os.ReadFile(path)
 	if rerr != nil {
 		return nil, fmt.Errorf("读取文件失败: %w", rerr)
 	}
-	text, enc, lossy, derr := util.DetectAndDecodeTolerant(data)
-	if derr != nil {
-		return nil, fmt.Errorf("识别编码失败: %w", derr)
+	var (
+		text  string
+		enc   string
+		lossy bool
+		derr  error
+	)
+	forced := strings.TrimSpace(forcedEncoding)
+	if forced != "" && !strings.EqualFold(forced, "auto") {
+		text, derr = util.DecodeAs(data, forced)
+		if derr != nil {
+			return nil, fmt.Errorf("按 %s 解码失败: %w", forced, derr)
+		}
+		enc = forced
+	} else {
+		// 用容错解码：个别坏字节不应该让整本书打不开，解码有损时通过 LossyDecode 提示用户。
+		text, enc, lossy, derr = util.DetectAndDecodeTolerant(data)
+		if derr != nil {
+			return nil, fmt.Errorf("识别编码失败: %w", derr)
+		}
 	}
 	norm := util.NormalizeEOL(text)
 	lines := strings.Split(norm, "\n")

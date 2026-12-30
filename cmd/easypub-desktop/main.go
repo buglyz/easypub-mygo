@@ -14,7 +14,7 @@ import (
 )
 
 // version 通过 -ldflags "-X main.version=..." 注入。
-var version = "0.3.0-mygo"
+var version = "1.0.0-dev"
 
 func main() {
 	svc := desktop.NewService(version, "")

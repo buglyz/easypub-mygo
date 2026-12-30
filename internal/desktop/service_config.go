@@ -270,9 +270,8 @@ func applyConfigToRoot(root *config.Root, cfg Config) {
 	root.Recent.AddSpaceCount = cfg.Split.AddSpaceCount
 	root.Advanced.ForceEmptyChapter = boolToInt(cfg.Split.ForceEmptyChapter)
 
-	if len(cfg.Split.AdditionalReg) > 0 {
-		root.MyRegExp.AdditionalReg = cfg.Split.AdditionalReg
-	}
+	// 无条件写回附加正则，确保用户清空后保存能够真正删除旧节点。
+	root.MyRegExp.AdditionalReg = cfg.Split.AdditionalReg
 
 	root.Recent.LineHeight = cfg.Style.LineHeight
 	root.Recent.FontSize = cfg.Style.FontSize

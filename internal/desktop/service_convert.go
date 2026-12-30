@@ -154,16 +154,18 @@ func (s *Service) RunBatchConvert(
 	}
 
 	results, err := batch.RunContext(ctx, batch.Options{
-		InputDir:     req.InputDir,
-		OutputDir:    outDir,
-		Author:       strings.TrimSpace(req.Author),
-		ConfigPath:   cfgPath,
-		EReadersPath: erPath,
-		FontIndex:    req.FontIndex,
-		EnableMobi:   req.EnableMobi,
-		Quiet:        true,
-		SkipExisting: req.SkipExisting,
-		Jobs:         jobs,
+		InputDir:             req.InputDir,
+		OutputDir:            outDir,
+		Author:               strings.TrimSpace(req.Author),
+		ConfigPath:           cfgPath,
+		EReadersPath:         erPath,
+		FontIndex:            req.FontIndex,
+		EnableMobi:           req.EnableMobi,
+		KindleGenCompress:    req.KindleGenCompress,
+		KindleGenCompressSet: req.KindleGenCompressSet,
+		Quiet:                true,
+		SkipExisting:         req.SkipExisting,
+		Jobs:                 jobs,
 		OnProgress: func(done, total int, r batch.Result) {
 			if onProgress != nil {
 				onProgress(done, total, batchResultToItem(r))

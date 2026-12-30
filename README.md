@@ -1,191 +1,149 @@
-# easypub-mygo
+<p align="center">
+  <img src="assets/icon.svg" alt="EasyPub" width="96" height="96">
+</p>
 
-![CI](https://github.com/buglyz/easypub-mygo/actions/workflows/ci.yml/badge.svg)
-![Release](https://github.com/buglyz/easypub-mygo/actions/workflows/release.yml/badge.svg)
-![Docker](https://github.com/buglyz/easypub-mygo/actions/workflows/docker.yml/badge.svg)
+<h1 align="center">easypub-mygo</h1>
 
-把 TXT 做成 EPUB 2.0 的现代工具，用 Go 重写自经典工具 [EasyPub](http://sourceforge.net/projects/easypub/)（v1.50）。桌面端基于 **[MyGo](https://github.com/egoist/mygo) + [Onevra](https://github.com/oneo-me/onevra)** 纯 Go GPU 原生渲染。
+<p align="center">
+  纯 Go 编写的 TXT → EPUB 2.0 / MOBI6 电子书制作工具，重写自经典工具 <a href="http://sourceforge.net/projects/easypub/">EasyPub</a>（v1.50）。
+</p>
 
-**纯 Go、无 cgo、零 WebView / Node.js 运行时、单文件分发**，同一套转换核心覆盖原生桌面端、CLI、WebUI 与 Docker 四种形态；内置 MOBI6 打包器，**不需要装 `kindlegen`**。
+<p align="center">
+  <a href="https://github.com/buglyz/easypub-mygo/actions/workflows/ci.yml"><img src="https://github.com/buglyz/easypub-mygo/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/buglyz/easypub-mygo/actions/workflows/release.yml"><img src="https://github.com/buglyz/easypub-mygo/actions/workflows/release.yml/badge.svg" alt="Release"></a>
+  <a href="https://github.com/buglyz/easypub-mygo/actions/workflows/docker.yml"><img src="https://github.com/buglyz/easypub-mygo/actions/workflows/docker.yml/badge.svg" alt="Docker"></a>
+</p>
 
-## 功能
+**无 cgo、无 WebView、无 Node.js 运行时、单文件分发。** 同一套转换核心覆盖原生桌面端（[MyGo](https://github.com/egoist/mygo) + [Onevra](https://github.com/oneo-me/onevra)）、CLI、WebUI 与 Docker 四种形态，内置纯 Go MOBI6 引擎，无需安装 `kindlegen`。
 
-**转换**：`mimetype`（首个条目、STORE、无 extra field）+ `META-INF/container.xml` + `OEBPS/` 下的 `content.opf`、`toc.ncx`、`style.css`、`cover.html`、`book-toc.html`、`chapterN.html`，符合 EPUB 2.0 / OCF。
+## 核心能力
 
-**分章**：自动识别中文小说「第N章 / 第N回 / 卷N / 序 / 楔子 / 番外 / 后记」及英文 `Chapter N`、`Part N`、`Prologue` 等；另支持自定义完整正则、简易三段式正则、按字数切、整本一章、附加正则。正文里以「第N章」开头的长句不会被误切。
-
-**编码**：UTF-8（含/无 BOM）、UTF-16LE/BE（BOM 与无 BOM 启发式）、GBK、GB18030、Big5 自动探测，多候选按常用汉字占比打分择优；个别坏字节走有损解码并在界面提示，也可用 `--encoding` 手动指定。
-
-**排版**：老牛风格 `style.css`，可调行高、字号、段前距、首行缩进、段落对齐；支持 `ereaders.xml` 里的阅读器字体方案（`@font-face` 路径做 CSS 转义）。
-
-**MOBI**：内置纯 Go MOBI6 引擎，`-c0`（不压缩）/ `-c1`（PalmDOC LZ77）/ `-c2`（HUFF/CDIC）三档，原生 NCX `INDX` 目录索引，封面与插图自动转 JPEG 并生成缩略图。
-
-**批量**：有界并发、幂等跳过、逐文件进度回调、可取消（取消不计入失败）；同 stem 不同扩展名（`a.txt` / `a.gbk`）自动改名避免互相覆盖。
-
-**配置兼容**：可直接沿用原版 `config.xml` 与 `ereaders.xml`，保存时写回 `<EasyPubConfig>` 根元素、原子替换并留 `.bak`。
+- **EPUB 2.0 打包**：流式写入、`mimetype` 首条目 STORE 且无 extra field，包含 `META-INF/container.xml`、`content.opf`、`toc.ncx`、`style.css`、`cover.html`、`book-toc.html` 与 `chapterN.html`，与原版 EasyPub 输出结构对齐。
+- **内置 MOBI6 引擎**：支持 `-c0`（不压缩）、`-c1`（PalmDOC LZ77）、`-c2`（HUFF/CDIC）三档并发压缩，生成原生 NCX `INDX` 目录索引，自动规范化封面与插图并生成缩略图。
+- **智能分章**：自动识别「第N章 / 第N回 / 卷N / 序 / 楔子 / 番外 / 后记」及英文 `Chapter N` / `Part N` / `Prologue` 等标题，避免把正文长句误切为章节；另支持完整正则、简易三段式正则、按字数切分、整本一章与附加正则。
+- **编码探测与兜底**：自动探测 UTF-8（含/无 BOM）、UTF-16LE/BE、GBK、GB18030 与 Big5，大文件按行边界抽样打分择优；坏字节容错解码并在界面提示，CLI、WebUI 与桌面端均支持手动切换编码。
+- **排版与阅读器方案**：生成老牛风格 `style.css`，可调行高、字号、段前距、首行缩进与对齐方式；支持 `ereaders.xml` 字体方案并转义 `@font-face` 路径。
+- **批量并发**：有界 worker pool、幂等跳过、逐文件进度与取消（取消不计入失败）；同 stem 不同扩展名（`a.txt` / `a.gbk`）自动避让命名，桌面端批量转换透传 MOBI 压缩级别。
+- **配置兼容**：直接沿用原版 `config.xml` 与 `ereaders.xml`，保存时写回 `<EasyPubConfig>` 根元素、同目录临时文件原子替换并生成 `.bak` 备份。
 
 ## 四种形态
 
 | 形态 | 入口 | 适用场景 |
-|---|---|---|
-| 原生桌面端 | `easypub-desktop` | 拖拽导入、章节校对、所见即所得排版预览 |
-| 命令行 | `easypub -i book.txt` | 脚本、`cron`、批量目录 |
-| WebUI | `easypub serve` | 浏览器拖拽上传、在线配参、下载产物 |
+| --- | --- | --- |
+| 原生桌面端 | `easypub-desktop` | 拖拽导入、可视化章节校对、实时版心预览与批量转换 |
+| 命令行 | `easypub -i book.txt` | 自动化脚本、`cron` 与大批量目录转换 |
+| WebUI | `easypub serve` | 浏览器上传、在线调整分章与排版参数、下载产物 |
 | Docker | `ghcr.io/buglyz/easypub-mygo` | 服务器常驻，默认启动 WebUI |
 
-## 桌面端界面预览
+## 桌面端界面
 
-### 书籍概览（拖入导入 · 封面与元数据 · 一键生成）
+桌面端采用「澄明单轨流」顶栏单轨布局，支持浅/深石墨双色主题及宽/中/窄三档响应式窗口。顶栏左侧为精装书本品牌徽标与当前文件名，右侧集成批量转换、偏好设置、窗口置顶、主题切换与主操作按钮；下方为「1 概览 / 2 章节 / 3 排版」流程导航条。
+
+### 1. 书籍概览
+
+拖入 TXT 或点击导入，自动探测编码与章节；支持手动切换文本编码、编辑书名/作者、更换自定义封面（JPG/PNG/GIF/WebP），右侧同步预览首章版心。
+
 ![EasyPub 书籍概览](docs/screenshots/overview.png)
 
-### 章节校对（虚拟化目录 · 短章筛选合并 · 阅读预览与原始行切分）
+### 2. 章节校对
+
+虚拟化目录列表支持数千章流畅滚动、搜索、短章筛选合并、双击重命名、右键保留/合并/彻底删除、手动插章与分章规则弹窗；窄窗自动切换单栏目录/阅读双视图。
+
 ![EasyPub 章节校对](docs/screenshots/chapters.png)
 
-### 排版样式（中文排版参数 · 所见即所得实时纸张预览）
+### 3. 排版样式
+
+顶部参数工具条实时联动下方书页版心预览，支持保存回 `config.xml`。
+
 ![EasyPub 排版样式](docs/screenshots/style.png)
 
-## 安装与构建
+## 下载与安装
 
-### 直接下载预编译二进制
+前往 [Releases](https://github.com/buglyz/easypub-mygo/releases) 下载对应平台产物及 `checksums-sha256.txt`：
 
-到 [Releases](https://github.com/buglyz/easypub-mygo/releases) 下载对应平台的产物：
+- **桌面端**
+  - Windows：`easypub-desktop-windows-amd64.exe`、`easypub-desktop-windows-arm64.exe`
+  - macOS：`easypub-desktop-darwin-arm64.app.zip`、`easypub-desktop-darwin-amd64.app.zip`
+  - Linux：`easypub-desktop-linux-amd64`、`easypub-desktop-linux-arm64`
+- **CLI / WebUI**
+  - Linux：`easypub-linux-amd64`、`easypub-linux-arm64`
+  - Windows：`easypub-windows-amd64.exe`、`easypub-windows-arm64.exe`
+  - macOS：`easypub-darwin-amd64`、`easypub-darwin-arm64`
 
-- 桌面端（原生 GUI，双击即用）：
-  - `easypub-desktop-windows-amd64.exe` / `easypub-desktop-windows-arm64.exe`
-  - `easypub-desktop-darwin-arm64.app.zip` / `easypub-desktop-darwin-amd64.app.zip`
-  - `easypub-desktop-linux-amd64` / `easypub-desktop-linux-arm64`
-- 命令行 / WebUI：
-  - `easypub-linux-amd64` / `easypub-linux-arm64`
-  - `easypub-windows-amd64.exe` / `easypub-windows-arm64.exe`
-  - `easypub-darwin-amd64` / `easypub-darwin-arm64`
-- `checksums-sha256.txt`
-
-### 从源码构建
-
-需要 **Go 1.27.3+**（见 `go.mod`；该版本由 `mygo` / `onevra` 依赖要求，Go 1.21+ 设置 `GOTOOLCHAIN=auto` 会自动拉取）。**无需 Node.js / Wails / C 编译器**。
+桌面端启动参数支持直接传入文件或目录：
 
 ```bash
-# Windows 原生桌面端（GUI 子系统，纯 Go 无 cgo）
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/easypub-desktop.exe ./cmd/easypub-desktop
-
-# macOS / Linux 原生桌面端（纯 Go 无 cgo）
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/easypub-desktop ./cmd/easypub-desktop
-
-# 命令行 + WebUI
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/easypub ./cmd/easypub
+./easypub-desktop book.txt
+./easypub-desktop /path/to/books
 ```
 
-或使用 Makefile：
+配置目录策略：程序同级可写目录存在 `config.xml` / `ereaders.xml` 时进入便携模式；安装在只读目录（如 macOS `.app`、`Program Files`、`/usr/local/bin`）时自动写入用户配置目录：
+
+- Windows：`%AppData%\EasyPub`
+- macOS：`~/Library/Application Support/EasyPub`
+- Linux：`~/.config/easypub`
+
+## 命令行（CLI）
 
 ```bash
-# Windows amd64 + arm64 原生桌面端 → dist/
-make desktop
-# macOS arm64 + amd64 .app.zip → dist/
-make desktop-darwin
-# Linux amd64 + arm64 原生桌面端 → dist/
-make desktop-linux
-# 全平台桌面端 → dist/
-make desktop-all
-# linux/windows/darwin 六平台 CLI/WebUI → dist/
-make all
-# 全量单元测试（含无头 Native UI 渲染测试）
-make test
-# 本地构建 Docker 镜像
-make docker
-```
-
-## 命令行
-
-```bash
-# 最简转换（同目录产出 book.epub）
+# 最简转换（同目录输出 book.epub）
 ./easypub -i book.txt
 
-# 完整参数
+# 指定元数据、配置、阅读器字体与 MOBI6 压缩级别
 ./easypub -i book.txt -o out.epub \
   --title "书名" --author "作者" \
   --config config.xml --ereaders ereaders.xml --font 0 \
   --mobi --mobi-compress 2
 
 # 编码误判时手动指定
-./easypub -i book.txt --encoding GBK
+./easypub -i book.txt --encoding UTF-16LE
 
-# 批量目录转换（并发 + 幂等跳过，适合 cron）
+# 批量目录并发转换（幂等跳过已存在 EPUB）
 ./easypub -i /data/books -o /data/epub --skip-existing -j 0
 ```
 
-| 选项 | 默认 | 说明 |
-|---|---|---|
-| `-i` | （必填） | 输入 TXT 路径**或目录**（目录时批量转换其中 `.txt/.utf8/.gbk`） |
-| `-o` | 输入同名 `.epub` | 输出 EPUB 路径；目录输入时表示输出目录（默认同输入目录） |
-| `--title` | TXT 首行或文件名 | 书名 |
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `-i` | 必填 | 输入 TXT 文件路径或目录（扫描 `.txt` / `.utf8` / `.gbk`） |
+| `-o` | 同名 `.epub` | 输出 EPUB 路径；目录输入时为输出目录（默认同输入目录） |
+| `--title` | 自动推断 | 书名（批量时应用到所有文件） |
 | `--author` | 空 | 作者 |
-| `--config` | 自动尝试 `config.xml` | EasyPub 风格 `config.xml` 路径 |
+| `--config` | 默认配置 | `config.xml` 路径 |
 | `--ereaders` | 随 config 目录 | `ereaders.xml` 路径 |
-| `--font` | `-1`（用第一个） | `ereaders.xml` 中阅读器字体方案索引（从 0 开始） |
-| `--encoding` | 自动探测 | 强制输入编码：`UTF-8` / `UTF-16LE` / `UTF-16BE` / `GBK` / `GB18030` / `Big5` |
-| `--mobi` | `false` | 同时生成 MOBI（内置纯 Go 引擎，无需 `kindlegen`） |
-| `--mobi-compress` | 取 `config.xml` | MOBI 压缩级别：`0` 不压缩 / `1` PalmDOC / `2` HUFF·CDIC |
+| `--font` | `-1` | `ereaders.xml` 字体方案索引（从 0 开始，`-1` 使用首个） |
+| `--encoding` | 自动探测 | `UTF-8` / `UTF-16LE` / `UTF-16BE` / `GBK` / `GB18030` / `Big5` |
+| `--mobi` | `false` | 同时输出 MOBI6（无需 `kindlegen`） |
+| `--mobi-compress` | 取 `config.xml` | `0` 不压缩 / `1` PalmDOC / `2` HUFF·CDIC |
 | `--skip-existing` | `false` | 批量模式：目标 EPUB 已存在时跳过 |
-| `-j` | `1` | 批量模式：并发转换数（`0` 按 CPU 核数） |
+| `-j` | `1` | 批量并发数（`0` 按 CPU 核数） |
 | `--quiet` | `false` | 静默模式 |
-| `-version` | | 打印版本 |
+| `-version` | - | 打印版本并退出 |
 
-另有 `easypub health <url>`：向指定 URL 发 GET，2xx 退出码 0，供容器 healthcheck / k8s 探活使用（distroless 镜像里没有 `curl`）。
+另提供 `easypub health <url>` 子命令（GET 返回 2xx 时退出码 `0`），用于无 `curl` 的 distroless 容器探活。
 
-## WebUI
+## WebUI 与部署
 
 ```bash
-# 本地启动（默认只监听 127.0.0.1:8080）
+# 本地运行（默认仅监听 127.0.0.1:8080）
 ./easypub serve
 
-# 局域网/公网：必须加令牌
-EASYPUB_TOKEN=your-secret ./easypub serve -addr 0.0.0.0:8080
-
-# 通过域名（含反向代理）访问：域名必须进 Host 白名单，否则 403
-EASYPUB_TOKEN=your-secret EASYPUB_ALLOWED_HOSTS=books.example.com ./easypub serve -addr 0.0.0.0:8080
+# 局域网或公网部署：设置令牌并配置反代域名白名单
+EASYPUB_TOKEN=your-secret \
+EASYPUB_ALLOWED_HOSTS=books.example.com \
+./easypub serve -addr 0.0.0.0:8080
 ```
 
-- **鉴权**：`-token` / `EASYPUB_TOKEN`。令牌可用 `X-Auth-Token` 头、`Authorization: Bearer <token>` 或 `?token=` 传入；静态页面壳（`/`、`/style.css`、`/app.js`）放行以便前端弹出令牌输入框，所有 `/api/*` 强制校验。留空则不鉴权。
-- **Host 校验**：本机地址、`localhost` 与任何 IP 字面量始终放行，其余域名需 `-allowed-hosts` / `EASYPUB_ALLOWED_HOSTS` 显式列出。这是防 DNS rebinding 的必要措施（无令牌的本地服务可被恶意页面同源读写）。
-- **限制**：单文件上传上限 **32 MB**；同时转换上限 **2**，超出返回 `429`；产物在 `.easypub-output/` 保留 **24 小时**，由后台每小时清理。
-- **接口**：`POST /api/detect`（识别章节预览）、`POST /api/convert`（生成并返回下载标识）、`GET /api/download/<name>`（下载）、`GET /api/auth`（探测鉴权）、`GET /healthz`（探活，免鉴权免安全头）。
-
-## 桌面端
-
-双击运行 `easypub-desktop.exe`，或命令行传入文件/目录快速打开：
-
-```bash
-./easypub-desktop.exe book.txt
-./easypub-desktop.exe D:\Books
-```
-
-左侧可折叠导航栏划分五个工作页：
-
-1. **书籍概览**：拖入 TXT 自动识别编码与章节，编辑书名/作者，选自定义封面（JPG/PNG/WebP/GIF），一键生成 EPUB/MOBI；MOBI 部分失败时保留已生成的 EPUB 并明确提示。
-2. **章节校对**：虚拟化章节列表（数千章流畅滚动、标题搜索、短章筛选批量合并、双击重命名、右键保留/合并入上一章/彻底删除）、按行插章与分章规则弹窗、右侧纸张预览与原始行切分视图。
-3. **排版样式**：行高、字号、段前距、首行缩进、对齐与 `ereaders.xml` 字体方案，右侧实时刷新。
-4. **批量转换**：拖入文件夹自动跳转，多核并发、跳过已存在 EPUB、顺带生成 MOBI，实时进度条、任务栏进度与逐文件结果清单，支持取消。
-5. **偏好设置**：默认输出目录、MOBI 压缩级别（0/1/2）、短章阈值、窗口置顶，以及导入/保存兼容原版的 `config.xml`。
-
-单本转换与批量转换互斥（同一时刻只有一个任务），后台任务 panic 会被捕获并复位状态，不会拖垮整个 GUI。
-
-> 桌面端覆盖 **Windows（amd64/arm64）**、**macOS（arm64/amd64 `.app.zip`）** 与 **Linux（amd64/arm64）**。配置目录支持便携模式（程序同级可写目录存在 `config.xml`/`ereaders.xml` 时优先使用）；安装在只读目录（如 macOS `.app`、`/usr/local/bin`、`Program Files`）时自动落到系统用户配置目录（Windows `%AppData%\EasyPub`、macOS `~/Library/Application Support/EasyPub`、Linux `~/.config/easypub`）。
-
-## 配置与内置 MOBI 引擎
-
-可直接沿用原版 EasyPub 的 [`configs/config.xml`](configs/config.xml) 与 [`configs/ereaders.xml`](configs/ereaders.xml)。查找顺序：`--config` 指定 → 输入文件所在目录（WebUI/桌面端为工作目录）下的 `config.xml`。
-
-- `config.xml` 的 `splitmode` / `full_reg` / `simple_reg_*` / `addspace` / `removeblankline` / `forceemptychapter` 等映射到分章行为；`lineheight` / `fontsize` / `margintop` / `indent` / `textalign` 映射到排版 CSS。
-- `ereaders.xml` 的 `<model><font>` 列表映射到 `@font-face` 的 `src`，`--font` 选索引。
-- 保存配置走 `<EasyPubConfig>` 根元素 + 同目录临时文件原子替换，目标已存在时先写 `config.xml.bak`。注释与未声明节点不会保留（结构体序列化的取舍）。
-
-开启 `--mobi`（或桌面端「偏好设置」→ MOBI 压缩级别）后，默认直接使用内置引擎，`-c0` / `-c1` / `-c2` 全部支持，Windows / Linux / macOS / ARM64 与 Docker 容器行为一致。`config.xml` 里 `kindlegencompress` 为 0 或缺省时按 `-c1` 处理（0 无法区分「显式不压缩」与「字段缺失」），需要 `-c0` 请显式传 `--mobi-compress 0`。
-
-## 部署
+- **接口**：`POST /api/detect`（章节预览与样章）、`POST /api/convert`（转换并返回下载链接）、`GET /api/download/<name>`（下载）、`GET /api/auth`（探测鉴权）、`GET /healthz`（免鉴权探活）。
+- **鉴权与安全**：
+  - 静态页面壳（`/`、`/style.css`、`/app.js`）无用户数据，启用 `-token` 时仍可访问以便前端弹出令牌输入框；所有 `/api/*` 强制鉴权。
+  - API 支持 `X-Auth-Token`、`Authorization: Bearer <token>` 或 `?token=`；前端下载链接改用服务端签发的短时单文件票据（`?ticket=`，有效期 10 分钟），不在下载 URL 中暴露主令牌。
+  - 默认校验 `Host` 头防 DNS rebinding：本机别名与 IP 字面量始终放行，通过域名访问必须加入 `-allowed-hosts` / `EASYPUB_ALLOWED_HOSTS`。
+  - 过滤下载文件名中的非法字符与 Windows 保留设备名（`CON` / `NUL` / `COM1` 等）；MOBI 阶段失败时保留已生成的 EPUB 并返回 `partial: true` 与警告信息。
+- **资源限制**：单文件上传上限 **32 MB**；并发转换上限 **2**（超出返回 `429`）；生成产物在 `.easypub-output/` 保留 **24 小时**，后台每小时清理一次。
 
 ### Docker
 
-镜像默认启动 WebUI，工作目录 `/data`，支持 `linux/amd64` 与 `linux/arm64`；运行时为 `gcr.io/distroless/static-debian12:nonroot`（无 shell、无 libc、非 root）。
+镜像基于 `gcr.io/distroless/static-debian12:nonroot`，支持 `linux/amd64` 与 `linux/arm64`，工作目录 `/data`：
 
 ```bash
 docker run -d --name easypub -p 8080:8080 \
@@ -194,14 +152,12 @@ docker run -d --name easypub -p 8080:8080 \
   ghcr.io/buglyz/easypub-mygo:edge
 ```
 
-容器内跑 CLI（覆盖默认入口）：
+也可直接执行 `docker compose up -d`（默认使用 [docker-compose.yml](docker-compose.yml)，内置 `easypub health` 健康检查），或覆盖入口运行 CLI：
 
 ```bash
 docker run --rm -v "$PWD/data:/data" --entrypoint /usr/local/bin/easypub \
   ghcr.io/buglyz/easypub-mygo:edge -i /data/books -o /data/epub -j 0 --mobi
 ```
-
-或使用仓库内置的 `docker-compose.yml`（含 healthcheck）。
 
 ### systemd
 
@@ -209,70 +165,86 @@ docker run --rm -v "$PWD/data:/data" --entrypoint /usr/local/bin/easypub \
 sudo ./deploy/install.sh dist/easypub-linux-amd64 127.0.0.1:8080
 ```
 
-脚本会安装二进制到 `/opt/easypub`、创建无登录权限的 `easypub` 用户、生成随机令牌到 `/etc/easypub/easypub.env`（权限 600，不写进 644 的单元文件），并按 `deploy/easypub.service` 的加固项（`ProtectSystem=strict`、`NoNewPrivileges`、`MemoryDenyWriteExecute` 等）启用服务。
+安装脚本创建无登录权限的 `easypub` 用户，将二进制装至 `/opt/easypub`，随机令牌以 `0600` 权限写入 `/etc/easypub/easypub.env`，并启用带安全加固的 [easypub.service](deploy/easypub.service)。
 
-## 与原工具的对齐
+## 配置与兼容性
 
-与原 EasyPub v1.50 输出保持一致的部分：
+- 可直接复用原版 [`configs/config.xml`](configs/config.xml) 与 [`configs/ereaders.xml`](configs/ereaders.xml)；保存配置时先备份 `.bak` 再原子替换，清空附加正则后能够正常写回删除旧节点。
+- 原版 `config.xml` 中 `kindlegencompress` 为 `0` 或缺省时默认按 `-c1`（PalmDOC）处理；CLI 需显式传 `--mobi-compress 0`，桌面端设置页则直接传递当前选择的 `0` / `1` / `2`。
+- 与原版 EasyPub v1.50 对齐的范围：`mimetype` 头、固定 `container.xml`、默认参数下 `style.css`、章节 HTML 结构及 OPF/NCX 目录结构；`dc:identifier` 按规范每书随机生成（`easypub-<8 位十六进制>`）。
 
-- `mimetype` 为首个条目、`STORE` 不压缩、无 extra field（OCF 要求）
-- `META-INF/container.xml` 内容固定
-- `OEBPS/style.css` 在默认排版参数下逐字节一致
-- 各 `OEBPS/chapterN.html` 的模板结构与段落格式
-- `content.opf` / `toc.ncx` 的 manifest、spine、guide 与 navPoint 结构
+## 从源码构建
 
-`dc:identifier` 按 EPUB 规范每书随机生成（`easypub-<8 位十六进制>`），因此不是字节级一致。
+需要 **Go 1.27.3+**（`GOTOOLCHAIN=auto` 会自动拉取），无需 Node.js、Wails 或 C 编译器：
+
+```bash
+# Windows 原生桌面端（自动链接 cmd/easypub-desktop/rsrc_windows_*.syso 图标）
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o dist/easypub-desktop.exe ./cmd/easypub-desktop
+
+# macOS / Linux 原生桌面端
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/easypub-desktop ./cmd/easypub-desktop
+
+# CLI + WebUI
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/easypub ./cmd/easypub
+```
+
+常用 `Makefile` 目标：
+
+```bash
+make desktop         # 构建 Windows amd64 + arm64 桌面端
+make desktop-darwin  # 构建 macOS arm64 + amd64 .app.zip
+make desktop-linux   # 构建 Linux amd64 + arm64 桌面端
+make desktop-all     # 构建全部六平台桌面端
+make all             # 构建全部六平台 CLI/WebUI
+make test            # 运行全部测试
+make docker          # 本地构建 Docker 镜像
+```
 
 ## 目录结构
 
 ```text
 easypub-mygo/
+├── assets/                   SVG 图标源文件（icon.svg）与 PNG/ICO/ICNS 产物
 ├── cmd/
-│   ├── easypub/              CLI 入口（单本 / 批量目录 / WebUI serve / health）
-│   └── easypub-desktop/      MyGo + Onevra 原生桌面端入口
+│   ├── easypub/              CLI 入口（单本 / 批量 / serve / health）
+│   └── easypub-desktop/      MyGo + Onevra 桌面端入口与 Windows .syso 图标资源
+├── configs/                  原版兼容示例 config.xml / ereaders.xml
+├── deploy/                   systemd 单元文件与 Linux 安装脚本
+├── docs/screenshots/         桌面端最新界面截图
 ├── internal/
-│   ├── desktop/              桌面端服务层、任务状态机、5 大页面与无头 UI 测试
-│   ├── converter/            统一转换核心（桌面端 / CLI / WebUI 共用）
-│   ├── batch/                目录批量并发转换（进度回调 / 取消 / 同名避让）
-│   ├── config/               config.xml / ereaders.xml 解析与回写
-│   ├── txt/                  TXT 解析、编码无关的分章与段落组装
-│   ├── epub/                 EPUB 2.0 打包（流式 zip、原子写入）
-│   ├── mobi/                 内置 EPUB → MOBI6 引擎（PalmDOC / HUFF-CDIC / INDX / PDB）
-│   ├── css/                  老牛风格 style.css 模板生成
-│   ├── util/                 编码探测（含容错）与 XML 安全转义
-│   └── webui/                WebUI 服务（内嵌静态前端）
-├── configs/                  原版兼容的示例 config.xml / ereaders.xml
-├── deploy/                   systemd 服务单元与 Linux 安装脚本
-├── docs/screenshots/         桌面端实机渲染截图
-├── testdata/                 测试样例 TXT
+│   ├── batch/                目录批量并发转换
+│   ├── config/               config.xml / ereaders.xml 读写与原子保存
+│   ├── converter/            统一转换核心
+│   ├── css/                  老牛风格 style.css 生成
+│   ├── desktop/              桌面端服务层、状态机、响应式页面与无头渲染测试
+│   ├── epub/                 EPUB 2.0 流式打包
+│   ├── mobi/                 纯 Go MOBI6 引擎（PalmDOC / HUFF-CDIC / INDX / PDB）
+│   ├── txt/                  分章识别与段落组装
+│   ├── util/                 编码探测、容错解码与 XML 转义
+│   └── webui/                WebUI 服务（路由 / 中间件与票据 / 处理器 / 静态前端）
+├── scripts/                  macOS EasyPub.app 打包脚本
+├── testdata/                 样例文本
 └── Dockerfile / docker-compose.yml / Makefile
 ```
 
-## 测试与质量
+## 测试与 CI
 
 ```bash
 go vet ./...
 go test -race ./... -count=1
 ```
 
-144 个用例覆盖：分章正则（含误切负例）、编码探测（UTF-8/GBK/Big5/UTF-16 有无关 BOM、有损容错）、CSS 模板与参数钳制、EPUB 结构与 mimetype 局部头、config 往返与 `.bak`、批量并发与取消、MOBI 三档压缩与 HUFF 头偏移/图片 record 对齐/DRM 字段、WebUI 鉴权与 Host 校验/上传上限/下载防穿越，以及桌面端业务逻辑与 `mygo/ui.Render` 无头渲染。
+共 **167** 个测试函数，覆盖分章正则与误切负例、编码探测/容错/手动切换、CSS 模板钳制、EPUB 结构与 `mimetype` 局部头、config 往返与清空附加正则、批量并发/取消与压缩级别透传、MOBI6 三档压缩与索引对齐、WebUI 鉴权/短时票据/Host 校验/保留名过滤/防穿越，以及桌面端业务逻辑、响应式几何与无头 Native UI 渲染。
 
-三个 GitHub Actions 工作流分别负责：`ci.yml`（vet + race 测试 + 五平台交叉编译 + 桌面端）、`release.yml`（打 tag 出多平台产物与 sha256）、`docker.yml`（多架构镜像、provenance 与 SBOM）。
+GitHub Actions 工作流：
 
-## 已知限制
+- `ci.yml`：三平台（Linux / Windows / macOS）`go vet` + `-race` 测试 + 6 平台 CLI + 6 平台桌面端构建。
+- `release.yml`：推送 `v*` tag 自动构建并发布 6 份桌面端、6 份 CLI 与 `checksums-sha256.txt`。
+- `docker.yml`：构建并推送多架构容器镜像。
 
-- **UTF-16 无 BOM 的纯中文文件**仍可能被判成 GBK：启发式依赖 `0x00` 的奇偶分布，纯 CJK 文本里没有 0x00。这类文件请用 `--encoding UTF-16LE` 或 WebUI 的「文本编码」下拉。
-- **GBK 与 Big5 的边界**靠汉字占比打分，极短文本（几十字）仍可能误判，同样用手动编码兜底。
-- MOBI 引擎输出 **MOBI6**（兼容老 Kindle 与大多数阅读器），不产出 KF8/AZW3；单图上限 32 MB / 4000 万像素，超限按不可解码处理并保留占位。
-- WebUI 是单实例本地工具，没有多用户与配额概念；产物 24 小时后自动清理，别把它当长期存储。
-- macOS 桌面版目前采用 ad-hoc 签名未做 Apple Developer 公证，首次打开若遇 Gatekeeper 提示，请右键 `EasyPub.app` →「打开」或移除隔离属性；Linux 桌面版运行依赖系统已安装 GTK4 与 OpenGL 图形运行时库。
+## 已知限制与安全提示
 
-## 安全提示
-
-默认监听 `127.0.0.1` 且无鉴权，适合本机使用。要暴露到局域网或公网，至少同时做到：
-
-1. 设置 `EASYPUB_TOKEN`（或 `-token`），并让反向代理强制 HTTPS；
-2. 用域名访问时把域名加入 `EASYPUB_ALLOWED_HOSTS`，否则会被 Host 校验拒绝；
-3. 不要把 `.easypub-output/` 或 `config.xml` 所在目录挂给不可信用户。
-
-Docker 镜像以非 root 运行且无 shell，出问题只能靠 `easypub health` 与容器日志排查。
+- **无 BOM 的纯中文 UTF-16 文件**与**极短 GBK/Big5 文本**可能误判编码，请在 CLI 使用 `--encoding`，或在桌面端 / WebUI 的「文本编码」下拉中手动指定。
+- 内置引擎输出 **MOBI6**，不产出 KF8 / AZW3；单图上限 32 MB / 4000 万像素。
+- macOS 桌面包目前使用 ad-hoc 签名，未做 Apple Developer 公证；首次打开若遇 Gatekeeper 提示，请右键 `EasyPub.app` →「打开」。Linux 桌面端依赖系统已安装 GTK4 与 OpenGL 运行时库。
+- WebUI 为单实例本地工具，产物 24 小时后自动清理；暴露到局域网或公网时务必配置 `EASYPUB_TOKEN`、反向代理 HTTPS 与 `EASYPUB_ALLOWED_HOSTS`。

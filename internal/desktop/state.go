@@ -41,6 +41,7 @@ type Workspace struct {
 	// 配置与书籍元信息
 	Cfg            Config
 	Book           *LoadedBook
+	ForcedEncoding string // "" 表示自动探测，否则为手动指定的编码名
 	Title          string
 	Author         string
 	OutputPath     string
@@ -278,6 +279,7 @@ func (w *Workspace) LoadBookAsync(path string) {
 		w.Task = TaskIdle
 		w.BusyMessage = ""
 		w.Book = book
+		w.ForcedEncoding = ""
 		w.Title = book.InferredTitle
 		w.OutputPath = ""
 		w.LastConvert = nil
@@ -316,6 +318,96 @@ func (w *Workspace) LoadBookAsync(path string) {
 			w.ToastIsError = book.LossyDecode
 			w.ToastSeq++
 		}
+		w.mu.Unlock()
+		w.notify()
+	})
+	w.mu.Unlock()
+	w.notify()
+}
+
+// ReloadBookEncodingAsync 按指定编码（空字符串表示自动探测）重新解码当前书籍并刷新章节与预览。
+func (w *Workspace) ReloadBookEncodingAsync(enc string) {
+	w.mu.Lock()
+	if w.Book == nil {
+		w.mu.Unlock()
+		return
+	}
+	if !w.beginTask(TaskLoading) {
+		if w.closing {
+			w.mu.Unlock()
+			return
+		}
+		msg := w.busyToast()
+		w.mu.Unlock()
+		w.SetToast(msg, true)
+		return
+	}
+	prevEnc := w.ForcedEncoding
+	prevTitle := w.Title
+	splitCfg := w.Cfg.Split
+	w.BusyMessage = "正在切换文本编码并重新识别..."
+	if enc == "" {
+		w.BusyMessage = "正在重新自动探测编码..."
+	}
+
+	w.startTaskLocked(func() {
+		book, err := w.Service.ReloadEncoding(enc)
+		if err != nil {
+			w.mu.Lock()
+			w.Task = TaskIdle
+			w.BusyMessage = ""
+			w.ForcedEncoding = prevEnc
+			w.StatusMessage = err.Error()
+			w.StatusIsError = true
+			w.ToastMessage = err.Error()
+			w.ToastIsError = true
+			w.ToastSeq++
+			w.mu.Unlock()
+			w.notify()
+			return
+		}
+		chapters, derr := w.Service.DetectChapters(splitCfg)
+		var preview *ChapterPreview
+		selectedID := 0
+		if derr == nil && len(chapters) > 0 {
+			target := defaultPreviewChapter(chapters)
+			selectedID = target.ID
+			preview, _ = w.Service.GetChapterPreview(target, splitCfg)
+		}
+
+		w.mu.Lock()
+		w.Task = TaskIdle
+		w.BusyMessage = ""
+		w.Book = book
+		w.ForcedEncoding = enc
+		w.LastConvert = nil
+		if strings.TrimSpace(prevTitle) == "" {
+			w.Title = book.InferredTitle
+		}
+		w.EditingChapID = 0
+		w.EditingChapTitle = ""
+		if derr != nil {
+			w.Chapters = nil
+			w.ChaptersVersion++
+			w.SelectedChapID = 0
+			w.Preview = nil
+			w.StatusMessage = fmt.Sprintf("已切换编码为 %s，但分章失败: %v", book.Encoding, derr)
+			w.StatusIsError = true
+		} else {
+			w.Chapters = chapters
+			w.ChaptersVersion++
+			w.SelectedChapID = selectedID
+			w.Preview = preview
+			msg := fmt.Sprintf("已按 %s 重新解码（共 %d 章）", book.Encoding, len(chapters))
+			if book.LossyDecode {
+				msg += "，编码有损：部分字节已被替换"
+			}
+			w.StatusMessage = msg
+			w.StatusIsError = book.LossyDecode
+		}
+		w.ToastMessage = w.StatusMessage
+		w.ToastIsError = w.StatusIsError
+		w.ToastSeq++
 		w.mu.Unlock()
 		w.notify()
 	})

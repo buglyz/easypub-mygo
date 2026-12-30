@@ -148,11 +148,6 @@
   var tokenSubmit = document.getElementById("tokenSubmit");
   var tokenCancel = document.getElementById("tokenCancel");
 
-  function withToken(url) {
-    if (!authToken) return url;
-    return url + (url.indexOf("?") >= 0 ? "&" : "?") + "token=" + encodeURIComponent(authToken);
-  }
-
   function authFetch(url, options) {
     options = options || {};
     var headers = options.headers || {};
@@ -570,7 +565,7 @@
 
   function createDownloadButton(label, tag, url, secondary, downloadName) {
     var link = document.createElement("a");
-    link.href = withToken(url);
+    link.href = url;
     link.className = secondary ? "download-btn secondary" : "download-btn";
     link.setAttribute("download", downloadName || "");
 
@@ -593,9 +588,10 @@
   function renderResult(data) {
     result.hidden = false;
     result.classList.remove("is-error");
-    resultDot.setAttribute("data-tone", "ok");
+    var isPartial = Boolean(data.partial);
+    resultDot.setAttribute("data-tone", isPartial ? "busy" : "ok");
     var epubLabel = data.epubName || "电子书.epub";
-    resultTitle.textContent = epubLabel + " 已生成";
+    resultTitle.textContent = isPartial ? (epubLabel + " 已生成（MOBI 未生成）") : (epubLabel + " 已生成");
     resultMeta.textContent = (data.chapters || 0) + " 章 · 编码 " + (data.encoding || "-") + " · 保留 24 小时";
     resultActions.textContent = "";
 
@@ -626,7 +622,7 @@
         createDownloadButton("下载 MOBI", data.mobiName || "MOBI", mobiURL, true, data.mobiName || "")
       );
     }
-    setServiceState("转换完成", "done");
+    setServiceState(isPartial ? "部分完成" : "转换完成", isPartial ? "busy" : "done");
   }
 
   function renderConvertError(message) {

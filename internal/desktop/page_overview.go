@@ -13,6 +13,7 @@ import (
 func (a *AppUI) viewOverviewPage(c *ui.Context) {
 	a.WS.Lock()
 	book := a.WS.Book
+	forcedEnc := a.WS.ForcedEncoding
 	title := a.WS.Title
 	author := a.WS.Author
 	outputPath := a.WS.OutputPath
@@ -44,7 +45,7 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 
 	renderMeta := func(col ui.Element) {
 		col.Children(func() {
-			a.viewOverviewMetaCard(c, book, title, author, outputPath, cover, busy, normalChaps, totalChaps)
+			a.viewOverviewMetaCard(c, book, forcedEnc, title, author, outputPath, cover, busy, normalChaps, totalChaps)
 			a.viewOverviewStatusStrip(c, busy, busyMsg, lastConvert, statusMsg, statusIsErr, book.LossyDecode)
 		})
 	}
@@ -84,7 +85,7 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 	})
 }
 
-func (a *AppUI) viewOverviewMetaCard(c *ui.Context, book *LoadedBook, title, author, outputPath string, cover *CoverInfo, busy bool, normalChaps, totalChaps int) {
+func (a *AppUI) viewOverviewMetaCard(c *ui.Context, book *LoadedBook, forcedEnc, title, author, outputPath string, cover *CoverInfo, busy bool, normalChaps, totalChaps int) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
 	lm := currentLayout(c)
@@ -164,6 +165,24 @@ func (a *AppUI) viewOverviewMetaCard(c *ui.Context, book *LoadedBook, title, aut
 		// 静默书志规格表（等宽对齐数字，零胶囊堆砌）
 		ui.Column(c).FillWidth().PaddingTop(12).Gap(8).
 			BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+			encOpts := []components.NativeSelectOption[string]{
+				{Value: "", Label: "自动探测（" + book.Encoding + "）"},
+				{Value: "UTF-8", Label: "UTF-8"},
+				{Value: "GBK", Label: "GBK"},
+				{Value: "GB18030", Label: "GB18030"},
+				{Value: "Big5", Label: "Big5"},
+				{Value: "UTF-16LE", Label: "UTF-16LE"},
+				{Value: "UTF-16BE", Label: "UTF-16BE"},
+			}
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
+				ui.Text(c, "文本编码").FontSize(12).TextColor(th.TextMuted).SingleLine().Shrink(0)
+				selVal := forcedEnc
+				sel := components.NativeSelect(c, &selVal, encOpts)
+				sel.Trigger.Width(164).Height(28).Disabled(busy)
+				if sel.Changed() && selVal != forcedEnc {
+					a.WS.ReloadBookEncodingAsync(selVal)
+				}
+			})
 			a.folioSpecRow(c, "编码与体积", fmt.Sprintf("%s · %s", book.Encoding, formatFileSize(book.SizeBytes)))
 			a.folioSpecRow(c, "有效章节", fmt.Sprintf("%d / %d", normalChaps, totalChaps))
 			a.folioSpecRow(c, "全书字数", formatCharCount(book.TotalChars))

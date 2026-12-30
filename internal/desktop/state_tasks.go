@@ -126,15 +126,17 @@ func (w *Workspace) StartBatchAsync() {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.batchCancel = cancel
 	req := BatchRequest{
-		InputDir:     w.BatchInputDir,
-		OutputDir:    w.BatchOutputDir,
-		Author:       w.BatchAuthor,
-		SkipExisting: w.BatchSkipExist,
-		Jobs:         w.BatchJobs,
-		EnableMobi:   w.BatchEnableMobi,
-		FontIndex:    w.Cfg.Style.FontIndex,
-		ConfigPath:   w.Cfg.ConfigPath,
-		EReadersPath: w.Cfg.EReadersPath,
+		InputDir:             w.BatchInputDir,
+		OutputDir:            w.BatchOutputDir,
+		Author:               w.BatchAuthor,
+		SkipExisting:         w.BatchSkipExist,
+		Jobs:                 w.BatchJobs,
+		EnableMobi:           w.BatchEnableMobi,
+		KindleGenCompress:    w.Cfg.Advanced.KindleGenCompress,
+		KindleGenCompressSet: true,
+		FontIndex:            w.Cfg.Style.FontIndex,
+		ConfigPath:           w.Cfg.ConfigPath,
+		EReadersPath:         w.Cfg.EReadersPath,
 	}
 	w.Batch = BatchProgress{
 		Running:   true,
@@ -232,11 +234,7 @@ func OpenInExplorer(target string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		if !info.IsDir() {
-			cmd = exec.Command("explorer.exe", "/select,"+filepath.Clean(target))
-		} else {
-			cmd = exec.Command("explorer.exe", filepath.Clean(target))
-		}
+		cmd = buildWindowsExplorerCmd(target, info.IsDir())
 	case "darwin":
 		if !info.IsDir() {
 			cmd = exec.Command("open", "-R", target)

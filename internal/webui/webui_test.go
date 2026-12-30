@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -881,5 +882,81 @@ func TestUploadFilenameStripsWindowsPath(t *testing.T) {
 	}
 	if name != "demo.txt" {
 		t.Fatalf("文件名应剥离 Windows 路径前缀: got=%q want=%q", name, "demo.txt")
+	}
+}
+
+func TestDownloadTicketScopedAndHidesMasterToken(t *testing.T) {
+	_, srv := newAuthTestServer(t, "super-secret-master-token")
+	body, ct := buildMultipart(t, map[string]string{
+		"splitMode": "0", "autoMark": "true", "removeBlank": "true",
+	}, "file", "demo.txt", "第1章 开始\n　　正文。\n")
+	req := mustNewRequest(t, http.MethodPost, srv.URL+"/api/convert")
+	req.Body = io.NopCloser(body)
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("X-Auth-Token", "super-secret-master-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("convert: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("convert status=%d body=%s", resp.StatusCode, string(raw))
+	}
+	var out struct {
+		Download string `json:"download"`
+		Epub     string `json:"epub"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.Download, "super-secret-master-token") {
+		t.Fatalf("下载链接不应暴露主令牌: %s", out.Download)
+	}
+	if !strings.Contains(out.Download, "ticket=") {
+		t.Fatalf("启用令牌时下载链接应包含短时 ticket: %s", out.Download)
+	}
+
+	// 持 ticket 下载目标文件应放行。
+	dlResp, err := http.Get(srv.URL + out.Download)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlResp.Body.Close()
+	if dlResp.StatusCode != http.StatusOK {
+		t.Fatalf("ticket 下载期望 200, got %d", dlResp.StatusCode)
+	}
+
+	// 用同一 ticket 访问其他文件名应被拒绝。
+	parsed, err := url.Parse(out.Download)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherURL := srv.URL + "/api/download/20240101-000000-deadbeef.epub?ticket=" + parsed.Query().Get("ticket")
+	otherResp, err := http.Get(otherURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherResp.Body.Close()
+	if otherResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("ticket 越权访问其他文件应返回 401, got %d", otherResp.StatusCode)
+	}
+}
+
+func TestSafeErrAndWindowsReservedNames(t *testing.T) {
+	if got := safeErr(errors.New("仅支持 UTF-8/GBK/Big5 编码")); got != "仅支持 UTF-8/GBK/Big5 编码" {
+		t.Fatalf("正常文案中的斜杠不应被误脱敏: got=%q", got)
+	}
+	if got := safeErr(&os.PathError{Op: "open", Path: "/etc/secret", Err: os.ErrNotExist}); strings.Contains(got, "/etc") {
+		t.Fatalf("os.PathError 应脱敏路径: got=%q", got)
+	}
+	if got := safeErr(errors.New(`读取 C:\Users\Alice\book.txt 文件失败`)); strings.Contains(got, `C:\`) {
+		t.Fatalf("Windows 路径应脱敏: got=%q", got)
+	}
+	for _, name := range []string{"CON.txt", "nul.txt", "COM1.gbk", "lpt9.utf8"} {
+		got := displayNameFromUpload(name, ".epub")
+		if !strings.HasPrefix(got, "_") {
+			t.Errorf("Windows 保留设备名 %q 应加前缀规避, got=%q", name, got)
+		}
 	}
 }

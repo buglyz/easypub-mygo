@@ -191,15 +191,17 @@ type ConvertResponse struct {
 
 // BatchRequest 是批量目录转换请求。
 type BatchRequest struct {
-	InputDir     string
-	OutputDir    string
-	Author       string
-	SkipExisting bool
-	Jobs         int
-	EnableMobi   bool
-	FontIndex    int
-	ConfigPath   string
-	EReadersPath string
+	InputDir             string
+	OutputDir            string
+	Author               string
+	SkipExisting         bool
+	Jobs                 int
+	EnableMobi           bool
+	KindleGenCompress    int
+	KindleGenCompressSet bool
+	FontIndex            int
+	ConfigPath           string
+	EReadersPath         string
 }
 
 // BatchItemResult 是批量模式单文件结果。
