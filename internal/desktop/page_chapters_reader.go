@@ -51,7 +51,7 @@ func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 						meta += " · 已标记删除"
 					}
 				}
-				ui.Text(c, title).FontSize(14).FontWeight(500).TextColor(th.Text).TruncateMiddle()
+				ui.Text(c, title).FontSize(14).FontWeight(500).TextColor(th.Text).SingleLine().TruncateMiddle()
 				if meta != "" {
 					ui.Text(c, meta).Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(th.TextMuted)
 				}
@@ -185,6 +185,7 @@ type folioPaperOptions struct {
 	ShowFootSpecs bool
 	Dimmed        bool
 	Truncated     bool
+	TruncatedNote string
 }
 
 // renderFolioPaper 渲染方向 C 核心视觉锚点：带页眉、衬线正文与页脚刻度的真实书页版心。
@@ -237,7 +238,7 @@ func renderFolioPaper(c *ui.Context, opts folioPaperOptions) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).
 				PaddingBottom(12).MarginBottom(20).
 				BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-				ui.Text(c, bookHead).FontSize(12).TextColor(th.TextMuted).Shrink(1).TruncateMiddle()
+				ui.Text(c, bookHead).FontSize(12).TextColor(th.TextMuted).SingleLine().Shrink(1).TruncateMiddle()
 				if opts.LineRange != "" {
 					ui.Text(c, opts.LineRange).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").
 						TextColor(th.TextMuted).Shrink(0)
@@ -273,7 +274,11 @@ func renderFolioPaper(c *ui.Context, opts folioPaperOptions) {
 			}
 
 			if opts.Truncated {
-				ui.Text(c, "预览已截断至前 300 段，实际导出 EPUB 包含完整正文").
+				note := opts.TruncatedNote
+				if note == "" {
+					note = "预览已截断至前 300 段，实际导出 EPUB 包含完整正文"
+				}
+				ui.Text(c, note).
 					FontSize(11.5).TextColor(th.TextMuted).PaddingTop(16).FillWidth().TextAlign(ui.Center)
 			}
 
@@ -287,7 +292,7 @@ func renderFolioPaper(c *ui.Context, opts folioPaperOptions) {
 						opts.Style.FontSize, opts.Style.LineHeight, opts.Style.MarginTop, opts.Style.Indent)
 				}
 				ui.Text(c, footLeft).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").
-					TextColor(th.TextMuted).Shrink(1).TruncateMiddle()
+					TextColor(th.TextMuted).SingleLine().Shrink(1).TruncateMiddle()
 				ui.Text(c, readerLabel).Font(folioMonoFont).FontSize(11).TextColor(th.TextMuted).Shrink(0)
 			})
 		})

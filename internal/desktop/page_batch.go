@@ -203,7 +203,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 								it := items[i]
 								ui.Row(c).FillWidth().Padding(8, 12).AlignItems(ui.Center).
 									Justify(ui.SpaceBetween).Gap(12).Children(func() {
-									ui.Text(c, it.FileName).FontSize(13).TextColor(th.Text).Grow(1).Shrink(1).TruncateMiddle()
+									ui.Text(c, it.FileName).FontSize(13).TextColor(th.Text).SingleLine().Grow(1).Shrink(1).TruncateMiddle()
 									switch it.Status {
 									case "ok":
 										ui.Text(c, fmt.Sprintf("%s · %d 章", it.Encoding, it.Chapters)).
@@ -214,7 +214,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 									case "canceled":
 										a.batchMetric(c, th.Warning, "已取消")
 									default:
-										ui.Text(c, it.Error).FontSize(11.5).TextColor(th.Danger).MaxWidth(260).TruncateMiddle()
+										ui.Text(c, it.Error).FontSize(11.5).TextColor(th.Danger).SingleLine().MaxWidth(260).TruncateMiddle()
 										a.batchMetric(c, th.Danger, "失败")
 									}
 								})

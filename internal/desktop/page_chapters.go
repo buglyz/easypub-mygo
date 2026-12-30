@@ -57,11 +57,26 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 	selectedID := a.WS.SelectedChapID
 	editingID := a.WS.EditingChapID
 	editingTitle := a.WS.EditingChapTitle
-	allChapters := make([]ChapterItem, len(a.WS.Chapters))
-	copy(allChapters, a.WS.Chapters)
+	chapVer := a.WS.ChaptersVersion
+	needRecompute := !a.chapFilterValid ||
+		a.chapFilterVer != chapVer ||
+		a.chapFilterQuery != search ||
+		a.chapFilterOnlyShort != onlyShort ||
+		a.chapFilterThreshold != threshold
+	var filtered []ChapterItem
+	if needRecompute {
+		filtered = filterChapters(a.WS.Chapters, search, onlyShort, threshold)
+		a.chapFilterVer = chapVer
+		a.chapFilterQuery = search
+		a.chapFilterOnlyShort = onlyShort
+		a.chapFilterThreshold = threshold
+		a.chapFilterValid = true
+		a.chapFilterCache = filtered
+	} else {
+		filtered = a.chapFilterCache
+	}
+	hasModified := hasModifiedChapters(a.WS.Chapters)
 	a.WS.Unlock()
-
-	filtered := filterChapters(allChapters, search, onlyShort, threshold)
 	selectedPos := -1
 	for i, ch := range filtered {
 		if ch.ID == selectedID {
@@ -81,6 +96,8 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 			if searchBox.Changed() {
 				a.WS.Lock()
 				a.WS.ChapterSearch = search
+				a.WS.EditingChapID = 0
+				a.WS.EditingChapTitle = ""
 				a.WS.Unlock()
 			}
 
@@ -88,6 +105,8 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 				if components.Checkbox(c, &onlyShort, fmt.Sprintf("仅短章 (<%d字)", threshold)).Changed() {
 					a.WS.Lock()
 					a.WS.OnlyShortChapters = onlyShort
+					a.WS.EditingChapID = 0
+					a.WS.EditingChapTitle = ""
 					a.WS.Unlock()
 				}
 				if onlyShort && len(filtered) > 0 {
@@ -100,11 +119,11 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 				}
 			})
 
-			if hasModifiedChapters(allChapters) {
+			if hasModified {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Text(c, "已调整章节状态").FontSize(11.5).TextColor(th.TextMuted)
 					if components.Button(c, "全部还原", components.ButtonLink).FontSize(11.5).Clicked() {
-						a.setChaptersState(allChapters, "normal")
+						a.resetAllChaptersState()
 					}
 				})
 			}
@@ -171,6 +190,12 @@ func (a *AppUI) viewChapterRow(c *ui.Context, ch ChapterItem, isSelected, isEdit
 			if box.Submitted() {
 				a.commitChapterRename(ch.ID, val)
 			}
+			if box.Shortcut(0, ui.KeyEscape) {
+				a.WS.Lock()
+				a.WS.EditingChapID = 0
+				a.WS.EditingChapTitle = ""
+				a.WS.Unlock()
+			}
 			ui.Row(c).Gap(6).PaddingTop(4).Children(func() {
 				if components.Button(c, "确定", components.ButtonPrimary).Height(24).PaddingX(10).FontSize(11.5).Clicked() {
 					a.commitChapterRename(ch.ID, val)
@@ -196,7 +221,7 @@ func (a *AppUI) viewChapterRow(c *ui.Context, ch ChapterItem, isSelected, isEdit
 				weight = 500
 			}
 			ui.Text(c, displayChapterTitle(ch)).FontSize(13).FontWeight(weight).
-				TextColor(titleColor).Grow(1).Shrink(1).TruncateMiddle()
+				TextColor(titleColor).SingleLine().Grow(1).Shrink(1).TruncateMiddle()
 
 			switch {
 			case ch.State == "excluded":
@@ -254,6 +279,7 @@ func (a *AppUI) commitChapterRename(chapID int, newTitle string) {
 			if a.WS.SelectedChapID == chapID && a.WS.Preview != nil {
 				a.WS.Preview.Title = trimmed
 			}
+			a.WS.ChaptersVersion++
 			break
 		}
 	}
@@ -267,6 +293,7 @@ func (a *AppUI) setSingleChapterState(chapID int, state string) {
 	for i := range a.WS.Chapters {
 		if a.WS.Chapters[i].ID == chapID {
 			a.WS.Chapters[i].State = state
+			a.WS.ChaptersVersion++
 			break
 		}
 	}
@@ -279,10 +306,30 @@ func (a *AppUI) setChaptersState(targets []ChapterItem, state string) {
 		idSet[t.ID] = struct{}{}
 	}
 	a.WS.Lock()
+	changed := false
 	for i := range a.WS.Chapters {
 		if _, ok := idSet[a.WS.Chapters[i].ID]; ok {
 			a.WS.Chapters[i].State = state
+			changed = true
 		}
+	}
+	if changed {
+		a.WS.ChaptersVersion++
+	}
+	a.WS.Unlock()
+}
+
+func (a *AppUI) resetAllChaptersState() {
+	a.WS.Lock()
+	changed := false
+	for i := range a.WS.Chapters {
+		if a.WS.Chapters[i].State != "normal" {
+			a.WS.Chapters[i].State = "normal"
+			changed = true
+		}
+	}
+	if changed {
+		a.WS.ChaptersVersion++
 	}
 	a.WS.Unlock()
 }

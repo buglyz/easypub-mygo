@@ -170,17 +170,27 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 						})
 
 						if preview != nil {
+							const overviewPreviewMaxParas = 10
+							paras := preview.Paragraphs
+							truncated := preview.Truncated
+							truncNote := ""
+							if len(paras) > overviewPreviewMaxParas {
+								paras = paras[:overviewPreviewMaxParas]
+								truncated = true
+								truncNote = fmt.Sprintf("概览仅展示首章前 %d 段，完整正文请进入章节校对", overviewPreviewMaxParas)
+							}
 							renderFolioPaper(c, folioPaperOptions{
 								BookTitle:     title,
 								ChapterTitle:  preview.Title,
 								LineRange:     fmt.Sprintf("L%d–%d", preview.StartLine, preview.EndLine),
-								Paragraphs:    preview.Paragraphs,
+								Paragraphs:    paras,
 								Style:         styleCfg,
 								EReaderName:   ereaderName,
 								CharCount:     preview.CharCount,
 								ShowFootSpecs: true,
 								Dimmed:        false,
-								Truncated:     preview.Truncated,
+								Truncated:     truncated,
+								TruncatedNote: truncNote,
 							})
 						} else {
 							ui.Column(c).FillWidth().Padding(48, 32).Gap(12).Center().
@@ -238,9 +248,9 @@ func (a *AppUI) viewOverviewBookCover(c *ui.Context, title, author, encoding str
 					displayTitle = "未命名书籍"
 				}
 				ui.Text(c, displayTitle).Font(folioSerifFont).FontSize(15).FontWeight(600).
-					LineHeight(1.3).TextColor(th.Text)
+					LineHeight(1.3).MaxLines(3).Ellipsis("…").TextColor(th.Text)
 				if strings.TrimSpace(author) != "" {
-					ui.Text(c, author).FontSize(11).TextColor(ft.Secondary).TruncateMiddle()
+					ui.Text(c, author).FontSize(11).TextColor(ft.Secondary).SingleLine().TruncateMiddle()
 				}
 			})
 

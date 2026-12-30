@@ -88,6 +88,7 @@
   var selectedFile = null;
   var detectedEncoding = "";
   var detectedCount = 0;
+  var hasDetectedPreview = false;
   var currentSample = null;
   var dragDepth = 0;
   var busy = false;
@@ -95,12 +96,15 @@
   // ---- 主题管理（浅色 / 深色石墨双色）----
   function applyTheme(theme) {
     var next = theme === "dark" ? "dark" : "light";
+    var label = next === "dark" ? "切换浅色模式" : "切换深色模式";
     document.documentElement.setAttribute("data-theme", next);
     if (themeColorMeta) {
       themeColorMeta.setAttribute("content", next === "dark" ? "#141415" : "#fafafa");
     }
     if (themeToggleBtn) {
-      themeToggleBtn.title = next === "dark" ? "切换浅色模式" : "切换深色模式";
+      themeToggleBtn.title = label;
+      themeToggleBtn.setAttribute("aria-label", label);
+      themeToggleBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
     }
   }
 
@@ -138,6 +142,7 @@
     authToken = localStorage.getItem("easypub_token") || "";
   } catch (err) { /* ignore */ }
   var lastAction = null;
+  var previousFocusEl = null;
   var tokenModal = document.getElementById("tokenModal");
   var tokenInput = document.getElementById("tokenInput");
   var tokenSubmit = document.getElementById("tokenSubmit");
@@ -157,13 +162,23 @@
   }
 
   function showTokenModal() {
+    if (tokenModal.hidden) {
+      previousFocusEl = document.activeElement;
+    }
     tokenModal.hidden = false;
     tokenInput.value = "";
     tokenInput.focus();
   }
 
-  function hideTokenModal() {
+  function hideTokenModal(clearPendingAction) {
     tokenModal.hidden = true;
+    if (clearPendingAction) {
+      lastAction = null;
+    }
+    if (previousFocusEl && typeof previousFocusEl.focus === "function") {
+      try { previousFocusEl.focus(); } catch (err) { /* ignore */ }
+    }
+    previousFocusEl = null;
   }
 
   tokenSubmit.addEventListener("click", function () {
@@ -173,34 +188,71 @@
     try {
       localStorage.setItem("easypub_token", authToken);
     } catch (err) { /* ignore */ }
-    hideTokenModal();
+    var pending = lastAction;
+    hideTokenModal(true);
     setServiceState("令牌已保存", "ready");
-    if (lastAction === "convert") convertBook();
-    else if (lastAction === "detect") detectChapters();
-    lastAction = null;
+    if (pending === "convert") convertBook();
+    else if (pending === "detect") detectChapters();
   });
 
   tokenCancel.addEventListener("click", function () {
-    hideTokenModal();
-    lastAction = null;
+    hideTokenModal(true);
   });
 
   tokenInput.addEventListener("keydown", function (event) {
     if (event.key === "Enter") tokenSubmit.click();
-    if (event.key === "Escape") hideTokenModal();
   });
 
-  // ---- 分区切换（元数据与分章 / 正文排版）----
-  tabButtons.forEach(function (btn) {
+  // 令牌弹窗全局 Escape 关闭与焦点陷阱（aria-modal="true"）
+  document.addEventListener("keydown", function (event) {
+    if (tokenModal.hidden) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      hideTokenModal(true);
+      return;
+    }
+    if (event.key === "Tab") {
+      var focusables = [tokenInput, tokenCancel, tokenSubmit];
+      var idx = focusables.indexOf(document.activeElement);
+      if (event.shiftKey) {
+        event.preventDefault();
+        focusables[idx <= 0 ? focusables.length - 1 : idx - 1].focus();
+      } else {
+        event.preventDefault();
+        focusables[idx < 0 || idx >= focusables.length - 1 ? 0 : idx + 1].focus();
+      }
+    }
+  });
+
+  // ---- 分区切换（元数据与分章 / 正文排版，支持 roving tabindex 与方向键）----
+  function activateTab(target, moveFocus) {
+    tabButtons.forEach(function (b) {
+      var active = b.getAttribute("data-tab") === target;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+      b.setAttribute("tabindex", active ? "0" : "-1");
+      if (active && moveFocus) {
+        b.focus();
+      }
+    });
+    panelMeta.hidden = target !== "meta";
+    panelStyle.hidden = target !== "style";
+  }
+
+  tabButtons.forEach(function (btn, index) {
     btn.addEventListener("click", function () {
-      var target = btn.getAttribute("data-tab");
-      tabButtons.forEach(function (b) {
-        var active = b.getAttribute("data-tab") === target;
-        b.classList.toggle("is-active", active);
-        b.setAttribute("aria-selected", active ? "true" : "false");
-      });
-      panelMeta.hidden = target !== "meta";
-      panelStyle.hidden = target !== "style";
+      activateTab(btn.getAttribute("data-tab"), false);
+    });
+    btn.addEventListener("keydown", function (event) {
+      var nextIdx = -1;
+      if (event.key === "ArrowRight") nextIdx = (index + 1) % tabButtons.length;
+      else if (event.key === "ArrowLeft") nextIdx = (index - 1 + tabButtons.length) % tabButtons.length;
+      else if (event.key === "Home") nextIdx = 0;
+      else if (event.key === "End") nextIdx = tabButtons.length - 1;
+      if (nextIdx >= 0) {
+        event.preventDefault();
+        activateTab(tabButtons[nextIdx].getAttribute("data-tab"), true);
+      }
     });
   });
 
@@ -316,6 +368,7 @@
   function clearPreview() {
     detectedEncoding = "";
     detectedCount = 0;
+    hasDetectedPreview = false;
     currentSample = null;
     chapterCount.textContent = "0 章";
     refreshFileMeta();
@@ -330,7 +383,7 @@
 
   function markPreviewStale() {
     if (!selectedFile || busy) return;
-    if (preview.querySelector(".toc-list")) {
+    if (hasDetectedPreview) {
       setActionStatus("分章参数已变更", "建议重新识别章节后再导出", "busy");
     }
   }
@@ -347,6 +400,8 @@
     resetBtn.disabled = value;
     chooseBtn.disabled = value;
     if (changeFileBtn) changeFileBtn.disabled = value;
+    titleInput.disabled = value;
+    authorInput.disabled = value;
     chapterMode.disabled = value;
     fullReg.disabled = value || chapterMode.value !== "custom";
     splitCount.disabled = value;
@@ -355,6 +410,12 @@
     addSpaceCount.disabled = value;
     removeBlank.disabled = value;
     enableMobi.disabled = value;
+    lineHeightInput.disabled = value;
+    fontSizeInput.disabled = value;
+    marginTopInput.disabled = value;
+    indentInput.disabled = value;
+    textAlignSelect.disabled = value;
+    if (resetStyleBtn) resetStyleBtn.disabled = value;
     if (message) {
       setActionStatus("处理中", message, "busy");
     }
@@ -441,7 +502,9 @@
       if (!response.ok) {
         if (response.status === 401) {
           showTokenModal();
-          throw new Error("需要访问令牌，请输入后重试");
+          var authErr = new Error("需要访问令牌，请输入后重试");
+          authErr.isAuth = true;
+          throw authErr;
         }
         throw new Error(data.error || ("请求失败（HTTP " + response.status + "）"));
       }
@@ -453,6 +516,7 @@
     preview.textContent = "";
     detectedEncoding = data.encoding || "";
     detectedCount = data.count || 0;
+    hasDetectedPreview = true;
     chapterCount.textContent = detectedCount + " 章" + (detectedEncoding ? " · " + detectedEncoding : "");
     refreshFileMeta();
 
@@ -535,6 +599,13 @@
     resultMeta.textContent = (data.chapters || 0) + " 章 · 编码 " + (data.encoding || "-") + " · 保留 24 小时";
     resultActions.textContent = "";
 
+    if (data.lossy) {
+      var lossyWarn = document.createElement("div");
+      lossyWarn.className = "warn-banner";
+      lossyWarn.textContent =
+        "源文件存在无法解码的字节（已用替换符代替），可在「文本编码」中手动指定编码后重新转换。";
+      resultActions.appendChild(lossyWarn);
+    }
     if (data.warning) {
       var warn = document.createElement("div");
       warn.className = "warn-banner";
@@ -601,11 +672,13 @@
     authFetch("/api/detect", { method: "POST", body: buildFormData() })
       .then(handleResponse)
       .then(function (data) {
+        lastAction = null;
         renderPreview(data);
         setServiceState("识别完成", "ready");
         setActionStatus("章节已确认", "共 " + (data.count || 0) + " 章，可随时导出 EPUB", "ok");
       })
       .catch(function (err) {
+        if (!err.isAuth) lastAction = null;
         showPreviewMessage(err.message, "error");
         setError("章节识别失败：" + err.message);
       })
@@ -627,10 +700,12 @@
     authFetch("/api/convert", { method: "POST", body: buildFormData() })
       .then(handleResponse)
       .then(function (data) {
+        lastAction = null;
         renderResult(data);
         setActionStatus("转换完成", "可在右侧下载生成的电子书", "ok");
       })
       .catch(function (err) {
+        if (!err.isAuth) lastAction = null;
         setServiceState("转换失败", "error");
         setActionStatus("转换未完成", err.message, "error");
         renderConvertError(err.message);
@@ -708,12 +783,6 @@
   chooseBtn.addEventListener("click", openFilePicker);
   if (changeFileBtn) changeFileBtn.addEventListener("click", openFilePicker);
 
-  dropzone.addEventListener("keydown", function (event) {
-    if ((event.key === "Enter" || event.key === " ") && !busy) {
-      event.preventDefault();
-      fileInput.click();
-    }
-  });
   dropzone.addEventListener("dragenter", function (event) {
     event.preventDefault();
     dragDepth += 1;
@@ -738,7 +807,11 @@
     if (event.dataTransfer.files.length) setFile(event.dataTransfer.files[0]);
   });
   fileInput.addEventListener("change", function () {
-    if (fileInput.files.length) setFile(fileInput.files[0]);
+    if (fileInput.files.length) {
+      var picked = fileInput.files[0];
+      fileInput.value = "";
+      setFile(picked);
+    }
   });
 
   titleInput.addEventListener("input", renderFolioContent);
@@ -754,6 +827,7 @@
     updateChapterMode();
     markPreviewStale();
   });
+  encodingSelect.addEventListener("change", markPreviewStale);
   fullReg.addEventListener("input", markPreviewStale);
   splitCount.addEventListener("input", markPreviewStale);
   removeBlank.addEventListener("change", markPreviewStale);

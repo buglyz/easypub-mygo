@@ -31,6 +31,16 @@ type AppUI struct {
 	selectedChapIdx  int
 	batchListState   components.ListState
 
+	// 章节筛选缓存：避免长篇数千章时每帧全量拷贝与重复筛选。
+	chapFilterVer       uint64
+	chapFilterQuery     string
+	chapFilterOnlyShort bool
+	chapFilterThreshold int
+	chapFilterValid     bool
+	chapFilterCache     []ChapterItem
+
+	// 顶栏三步流程导航索引（供 ui.TabsBase 复用）
+	flowTabIdx     int
 	previewModeTab int // 0=排版预览, 1=原始行号
 
 	mu          sync.Mutex
@@ -133,6 +143,25 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 	rightGap := winW/2 - rightReserve - navEstimate/2
 	canTrueCenter := winW > 0 && rightGap >= 16 && (winW/2-navEstimate/2) >= brandMinClear
 
+	flowPages := []string{PageOverview, PageChapters, PageStyle}
+	hasActiveFlow := false
+	for i, p := range flowPages {
+		if active == p {
+			a.flowTabIdx = i
+			hasActiveFlow = true
+			break
+		}
+	}
+	countLabel := ""
+	if chapCount > 0 {
+		countLabel = fmt.Sprintf("%d", chapCount)
+	}
+	flowItems := []folioTabItem{
+		{StepNum: "1", Label: "概览"},
+		{StepNum: "2", Label: "章节", Meta: countLabel},
+		{StepNum: "3", Label: "排版"},
+	}
+
 	ui.Row(c).FillWidth().FillHeight().AlignItems(ui.Center).Gap(12).PaddingLeft(8).Children(func() {
 		// 左侧：平面装帧标 + 产品名 + 当前文件名（严格单行中间省略）
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(1).MinWidth(0).Children(func() {
@@ -150,17 +179,12 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 
 		ui.Spacer(c)
 
-		// 中央：单行三步流程分段导航（1 概览 / 2 章节 / 3 排版）
-		ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(3).
-			Background(ft.Raised).Border(1, th.Border).Radius(8).Shrink(0).Children(func() {
-			a.folioStepButton(c, "1", "概览", "", active == PageOverview, PageOverview)
-			countLabel := ""
-			if chapCount > 0 {
-				countLabel = fmt.Sprintf("%d", chapCount)
+		// 中央：基于 ui.TabsBase 的三步流程分段导航（RoleTabList/RoleTab + 方向键导航）
+		if nextIdx, ok := folioSegmentedTabs(c, &a.flowTabIdx, hasActiveFlow, 28, 12, 12.5, 3, 4, flowItems); ok {
+			if nextIdx >= 0 && nextIdx < len(flowPages) {
+				a.setActivePage(flowPages[nextIdx])
 			}
-			a.folioStepButton(c, "2", "章节", countLabel, active == PageChapters, PageChapters)
-			a.folioStepButton(c, "3", "排版", "", active == PageStyle, PageStyle)
-		})
+		}
 
 		if canTrueCenter {
 			ui.Box(c).Width(rightGap).Shrink(0)
@@ -170,51 +194,9 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 	})
 }
 
-func (a *AppUI) folioStepButton(c *ui.Context, stepNum, label, meta string, active bool, targetPage string) {
-	th := c.Theme()
-	ft := FolioTokens(th.Dark)
-
-	b := ui.ButtonBase(c).Height(28).PaddingX(12).Radius(6).Label(stepNum + " " + label)
-	bg := ui.Color{}
-	if active {
-		bg = th.Surface
-	} else if b.Pressed() {
-		bg = th.SurfacePressed
-	} else if b.Hovered() {
-		bg = th.SurfaceHover
-	}
-	border := ui.Color{}
-	if active {
-		border = th.Border
-	}
-	b.Background(bg).Border(1, border).AlignItems(ui.Center).Gap(6).Children(func() {
-		numColor := th.TextMuted
-		if active {
-			numColor = ft.AccentMark
-		}
-		ui.Text(c, stepNum).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(numColor).SingleLine()
-
-		lblColor := ft.Secondary
-		weight := 400
-		if active {
-			lblColor = th.Text
-			weight = 500
-		}
-		ui.Text(c, label).FontSize(12.5).FontWeight(weight).TextColor(lblColor).SingleLine()
-
-		if meta != "" {
-			ui.Text(c, meta).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(th.TextMuted).SingleLine()
-		}
-	})
-	if b.Clicked() {
-		a.setActivePage(targetPage)
-	}
-}
-
 // BuildHeaderActions 渲染顶栏右侧次级工具图标与全局唯一主按钮。
 func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 	th := c.Theme()
-	ft := FolioTokens(th.Dark)
 
 	a.WS.Lock()
 	active := a.WS.ActivePage
@@ -290,7 +272,6 @@ func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 			a.WS.StartConvertAsync()
 		}
 	})
-	_ = ft
 }
 
 func (a *AppUI) folioHeaderIconBtn(c *ui.Context, icon *ui.SVG, tip string, active bool, showDot bool) ui.Element {
@@ -367,14 +348,36 @@ func (a *AppUI) registerShortcuts(c *ui.Context) {
 	})
 	c.OnWindowShortcut(0, ui.KeyF2, func() {
 		a.WS.Lock()
-		if a.WS.ActivePage == PageChapters && a.WS.EditingChapID == 0 && a.WS.SelectedChapID != 0 {
-			for _, ch := range a.WS.Chapters {
-				if ch.ID == a.WS.SelectedChapID {
-					a.WS.EditingChapID = ch.ID
-					a.WS.EditingChapTitle = ch.Title
-					break
+		if a.WS.ActivePage == PageChapters && a.WS.SelectedChapID != 0 {
+			filtered := filterChapters(a.WS.Chapters, a.WS.ChapterSearch, a.WS.OnlyShortChapters, a.WS.ShortChapThreshold)
+			// 仅当选中章节在当前筛选结果内可见时才进入行内重命名；若旧编辑态已不在可见列表则先清除。
+			editingVisible := false
+			var target *ChapterItem
+			for i := range filtered {
+				if filtered[i].ID == a.WS.EditingChapID {
+					editingVisible = true
+				}
+				if filtered[i].ID == a.WS.SelectedChapID {
+					cp := filtered[i]
+					target = &cp
 				}
 			}
+			if !editingVisible {
+				a.WS.EditingChapID = 0
+				a.WS.EditingChapTitle = ""
+			}
+			if a.WS.EditingChapID == 0 && target != nil {
+				a.WS.EditingChapID = target.ID
+				a.WS.EditingChapTitle = target.Title
+			}
+		}
+		a.WS.Unlock()
+	})
+	c.OnWindowShortcut(0, ui.KeyEscape, func() {
+		a.WS.Lock()
+		if a.WS.EditingChapID != 0 {
+			a.WS.EditingChapID = 0
+			a.WS.EditingChapTitle = ""
 		}
 		a.WS.Unlock()
 	})
@@ -386,6 +389,10 @@ func (a *AppUI) registerShortcuts(c *ui.Context) {
 func (a *AppUI) setActivePage(page string) {
 	a.WS.Lock()
 	a.WS.ActivePage = page
+	if page != PageChapters && a.WS.EditingChapID != 0 {
+		a.WS.EditingChapID = 0
+		a.WS.EditingChapTitle = ""
+	}
 	a.WS.Unlock()
 }
 

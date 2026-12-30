@@ -10,7 +10,8 @@ import (
 
 // FolioPalette 保存方向 C（澄明单轨流）在 Onevra 标准 ui.Theme 之外的补充材质令牌：
 // - 主按钮沿用 ui.Theme.Accent（浅色墨黑 #171717 / 深色象牙白 #ededed）；
-// - 印红/暖陶强调色（#bd481b / #ed986e）仅用于步骤序数、装帧压线与焦点轮廓。
+// - 印红/暖陶强调色（#bd481b / #ed986e）仅用于步骤序数、装帧压线与焦点轮廓；
+// - 全部告警/错误/静默前景色在其对应浅/暗底面均满足 WCAG AA ≥ 4.5:1 对比度。
 type FolioPalette struct {
 	Raised       ui.Color
 	Secondary    ui.Color
@@ -38,8 +39,8 @@ func FolioTokens(dark bool) FolioPalette {
 			CoverBg:      ui.Hex("#1e1e21"),
 			CoverSpine:   ui.RGBA(0, 0, 0, 0.35),
 			SuccessSoft:  ui.RGBA(76, 195, 138, 0.12),
-			WarningSoft:  ui.RGBA(230, 181, 103, 0.13),
-			DangerSoft:   ui.RGBA(229, 72, 77, 0.14),
+			WarningSoft:  ui.RGBA(230, 181, 103, 0.12),
+			DangerSoft:   ui.RGBA(248, 113, 113, 0.12),
 		}
 	}
 	return FolioPalette{
@@ -52,8 +53,8 @@ func FolioTokens(dark bool) FolioPalette {
 		CoverBg:      ui.Hex("#f6f6f7"),
 		CoverSpine:   ui.RGBA(23, 23, 23, 0.06),
 		SuccessSoft:  ui.RGBA(22, 163, 74, 0.09),
-		WarningSoft:  ui.RGBA(180, 83, 9, 0.10),
-		DangerSoft:   ui.RGBA(220, 38, 38, 0.09),
+		WarningSoft:  ui.RGBA(146, 64, 14, 0.09),
+		DangerSoft:   ui.RGBA(185, 28, 28, 0.08),
 	}
 }
 
@@ -71,15 +72,15 @@ func ClearFolioPalette(dark bool) *ui.Theme {
 		t.SurfacePressed = ui.Hex("#2c2c2f")
 		t.Border = ui.Hex("#28282c")
 		t.Text = ui.Hex("#ededed")
-		t.TextMuted = ui.Hex("#85858b")
+		t.TextMuted = ui.Hex("#96969d") // 在 #232325 上对比度 5.34:1 (WCAG AA)
 		// 暗色主按钮采用象牙白底深字，克制且高对比。
 		t.Accent = ui.Hex("#ededed")
 		t.AccentHover = ui.Hex("#ffffff")
 		t.AccentPressed = ui.Hex("#d4d4d8")
 		t.AccentText = ui.Hex("#141415")
 		t.Success = ui.Hex("#4cc38a")
-		t.Warning = ui.Hex("#e6b567")
-		t.Danger = ui.Hex("#e5484d")
+		t.Warning = ui.Hex("#e6b567") // 在 WarningSoft 上对比度 7.34:1
+		t.Danger = ui.Hex("#f87171")  // 在 DangerSoft 上对比度 5.33:1
 		t.Selection = ui.RGBA(237, 152, 110, 0.24)
 		t.Focus = ui.RGBA(237, 152, 110, 0.80)
 		t.Scrollbar = t.Text.Alpha(0.32)
@@ -96,15 +97,15 @@ func ClearFolioPalette(dark bool) *ui.Theme {
 	t.SurfacePressed = ui.Hex("#e9e9ec")
 	t.Border = ui.Hex("#e5e5e7")
 	t.Text = ui.Hex("#171717")
-	t.TextMuted = ui.Hex("#737373")
+	t.TextMuted = ui.Hex("#636369") // 在 #f4f4f5 上对比度 5.43:1 (WCAG AA)
 	// 浅色主按钮采用纯墨黑底白字，与纸面形成清晰主次。
 	t.Accent = ui.Hex("#171717")
 	t.AccentHover = ui.Hex("#2e2e2e")
 	t.AccentPressed = ui.Hex("#0a0a0a")
 	t.AccentText = ui.Hex("#ffffff")
 	t.Success = ui.Hex("#16a34a")
-	t.Warning = ui.Hex("#b45309")
-	t.Danger = ui.Hex("#dc2626")
+	t.Warning = ui.Hex("#92400e") // 在 WarningSoft 上对比度 6.17:1
+	t.Danger = ui.Hex("#b91c1c")  // 在 DangerSoft 上对比度 5.66:1
 	t.Selection = ui.RGBA(189, 72, 27, 0.16)
 	t.Focus = ui.RGBA(189, 72, 27, 0.65)
 	t.Scrollbar = t.Text.Alpha(0.26)
@@ -143,7 +144,7 @@ func exportShortcutLabel() string {
 	return "Ctrl+E"
 }
 
-// renderKeycap 渲染方向 C 标志性的克制快捷键帽。
+// renderKeycap 渲染方向 C 标志性的克制快捷键帽，全部色值由主题令牌派生。
 func renderKeycap(c *ui.Context, text string, onPrimary bool) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
@@ -151,15 +152,9 @@ func renderKeycap(c *ui.Context, text string, onPrimary bool) {
 	border := ft.BorderStrong
 	fg := th.TextMuted
 	if onPrimary {
-		if th.Dark {
-			bg = ui.RGBA(20, 20, 21, 0.12)
-			border = ui.RGBA(20, 20, 21, 0.24)
-			fg = th.AccentText
-		} else {
-			bg = ui.RGBA(255, 255, 255, 0.16)
-			border = ui.RGBA(255, 255, 255, 0.26)
-			fg = th.AccentText
-		}
+		bg = th.AccentText.Alpha(0.14)
+		border = th.AccentText.Alpha(0.24)
+		fg = th.AccentText
 	}
 	ui.Row(c).Height(20).PaddingX(5).AlignItems(ui.Center).Justify(ui.Center).
 		Background(bg).Border(1, border).Radius(4).Children(func() {
@@ -201,10 +196,10 @@ func folioSwitch(c *ui.Context, on *bool, label string) ui.Element {
 		var offKnob, onKnob ui.Color
 		if th.Dark {
 			offKnob = ft.Secondary
-			onKnob = th.AccentText // #141415 深墨滑块，在 #ededed 轨道上对比度 >15:1
+			onKnob = th.AccentText
 		} else {
 			offKnob = th.Surface
-			onKnob = th.AccentText // #ffffff 纯白滑块，在 #171717 轨道上对比度 >15:1
+			onKnob = th.AccentText
 		}
 		knobColor := offKnob.Mix(onKnob, pos)
 
@@ -225,18 +220,34 @@ func folioSwitch(c *ui.Context, on *bool, label string) ui.Element {
 	return sw
 }
 
-// folioSegmentedControl 渲染与顶栏三步导航及 WebUI .seg-tabs 一致的矩形嵌套圆角分段器（高 30px、圆角 8/6px、12px 字号）。
-func folioSegmentedControl(c *ui.Context, selected *int, labels ...string) bool {
+// folioTabItem 描述基于 ui.TabsBase 的分段选项卡项。
+type folioTabItem struct {
+	StepNum string
+	Label   string
+	Meta    string
+}
+
+// folioSegmentedTabs 基于 MyGo 原生 ui.TabsBase 渲染方向 C 矩形嵌套圆角分段器，
+// 完整保留 RoleTabList/RoleTab 语义、选中态播报及左右/Home/End 键盘导航。
+func folioSegmentedTabs(c *ui.Context, selected *int, hasActive bool, itemHeight, padX, fontSize, trackPad, gap float32, items []folioTabItem) (int, bool) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
-	changed := false
 
-	ui.Row(c).AlignItems(ui.Center).Gap(2).Padding(2).
+	chosen := *selected
+	clicked := -1
+
+	tabs := ui.TabsBase(c, selected, len(items))
+	tabs.List.AlignItems(ui.Center).Gap(gap).Padding(trackPad).
 		Background(ft.Raised).Border(1, th.Border).Radius(8).Shrink(0).Children(func() {
-		for i, label := range labels {
+		for i, item := range items {
 			idx := i
-			active := *selected == idx
-			b := ui.ButtonBase(c).Height(26).PaddingX(10).Radius(6).Label(label)
+			active := hasActive && *selected == idx
+			name := item.Label
+			if item.StepNum != "" {
+				name = item.StepNum + " " + item.Label
+			}
+			tab := tabs.Tab(idx).Height(itemHeight).PaddingX(padX).Radius(6).
+				AlignItems(ui.Center).Justify(ui.Center).Gap(6).Label(name)
 			bg := ui.Color{}
 			border := ui.Color{}
 			fg := ft.Secondary
@@ -246,22 +257,49 @@ func folioSegmentedControl(c *ui.Context, selected *int, labels ...string) bool 
 				border = th.Border
 				fg = th.Text
 				weight = 500
-			} else if b.Pressed() {
+			} else if tab.Pressed() {
 				bg = th.SurfacePressed
 				fg = th.Text
-			} else if b.Hovered() {
+			} else if tab.Hovered() {
 				bg = th.SurfaceHover
 				fg = th.Text
 			}
-			b.Background(bg).Border(1, border).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(12).FontWeight(weight).TextColor(fg).SingleLine()
+			tab.Background(bg).Border(1, border).Children(func() {
+				if item.StepNum != "" {
+					numColor := th.TextMuted
+					if active {
+						numColor = ft.AccentMark
+					}
+					ui.Text(c, item.StepNum).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(numColor).SingleLine()
+				}
+				ui.Text(c, item.Label).FontSize(fontSize).FontWeight(weight).TextColor(fg).SingleLine()
+				if item.Meta != "" {
+					ui.Text(c, item.Meta).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(th.TextMuted).SingleLine()
+				}
 			})
-			if b.Clicked() && *selected != idx {
-				*selected = idx
-				changed = true
+			if tab.Clicked() {
+				clicked = idx
 			}
 		}
 	})
+
+	if tabs.List.Changed() {
+		return *selected, true
+	}
+	if !hasActive && clicked >= 0 {
+		*selected = clicked
+		return clicked, true
+	}
+	return chosen, false
+}
+
+// folioSegmentedControl 渲染与 WebUI .seg-tabs 一致的矩形嵌套圆角分段器（高 30px、圆角 8/6px、12px 字号）。
+func folioSegmentedControl(c *ui.Context, selected *int, labels ...string) bool {
+	items := make([]folioTabItem, len(labels))
+	for i, l := range labels {
+		items[i] = folioTabItem{Label: l}
+	}
+	_, changed := folioSegmentedTabs(c, selected, true, 26, 10, 12, 2, 2, items)
 	return changed
 }
 
@@ -273,7 +311,7 @@ func boolToFloat(b bool) float32 {
 }
 
 // folioPrimaryButton 渲染方向 C 主按钮：禁用态采用清晰的石墨低对比面（ft.Raised + 细线边框 + 可读文字），
-// 避免暗色下象牙白底被压暗后出现灰底暗字，统一顶栏「生成 EPUB」与批量页「开始批量转换」的禁用态观感。
+// 避免暗色下象牙白底被压暗后出现灰底暗字，统一顶栏、批量页与弹窗禁用态观感。
 func folioPrimaryButton(c *ui.Context, label string, height, padX, fontSize float32, disabled bool, keycap string) ui.Element {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)

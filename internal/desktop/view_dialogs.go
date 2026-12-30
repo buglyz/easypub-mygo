@@ -100,6 +100,7 @@ func (a *AppUI) applyInsertChapter(lineNo int, title string) {
 	}
 	a.WS.Lock()
 	a.WS.Chapters = updated
+	a.WS.ChaptersVersion++
 	a.WS.Unlock()
 	if newID != 0 {
 		a.WS.safeGoDetached(func() { a.WS.SelectChapter(newID) })
@@ -269,7 +270,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 						open = false
 					}
 					if hasBook {
-						if components.Button(c, "应用并重新识别", components.ButtonPrimary).Height(32).PaddingX(14).FontSize(12.5).Disabled(busy).Clicked() {
+						if folioPrimaryButton(c, "应用并重新识别", 32, 14, 12.5, busy, "").Clicked() {
 							open = false
 							a.WS.RedetectChaptersAsync()
 						}

@@ -28,7 +28,7 @@
             <span class="status-dot" aria-hidden="true"></span>
             <span id="serviceState">服务就绪</span>
           </span>
-          <button class="icon-btn" id="themeToggleBtn" type="button" title="切换深色模式" aria-label="切换浅色或深色模式">
+          <button class="icon-btn" id="themeToggleBtn" type="button" title="切换深色模式" aria-label="切换深色模式" aria-pressed="false">
             <svg class="icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
             </svg>
@@ -49,7 +49,7 @@
     <main class="workspace">
       <section class="col-controls" aria-label="文件与排版配置">
         <!-- 紧凑拖拽导入 / 已载入文件条 -->
-        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="选择或拖拽 TXT 文件">
+        <div class="dropzone" id="dropzone">
           <input type="file" id="file" accept=".txt,.utf8,.gbk,.utf-8,text/plain" hidden>
 
           <div class="dropzone-empty" id="dropzoneBody">
@@ -87,8 +87,8 @@
         <section class="panel-card" aria-label="制书参数">
           <div class="panel-head">
             <div class="seg-tabs" role="tablist" aria-label="参数分区">
-              <button class="seg-tab is-active" id="tabMeta" type="button" role="tab" aria-selected="true" aria-controls="panelMeta" data-tab="meta">元数据与分章</button>
-              <button class="seg-tab" id="tabStyle" type="button" role="tab" aria-selected="false" aria-controls="panelStyle" data-tab="style">正文排版</button>
+              <button class="seg-tab is-active" id="tabMeta" type="button" role="tab" tabindex="0" aria-selected="true" aria-controls="panelMeta" data-tab="meta">元数据与分章</button>
+              <button class="seg-tab" id="tabStyle" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="panelStyle" data-tab="style">正文排版</button>
             </div>
             <span class="panel-meta mono">仅本机处理</span>
           </div>
@@ -270,7 +270,8 @@
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="tokenModalTitle">
       <h2 class="modal-title" id="tokenModalTitle">需要访问令牌</h2>
       <p class="modal-desc">此服务已启用访问令牌保护，请输入管理员提供的令牌后继续。</p>
-      <input class="input" type="password" id="tokenInput" placeholder="输入访问令牌" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label class="sr-only" for="tokenInput">访问令牌</label>
+      <input class="input" type="password" id="tokenInput" placeholder="输入访问令牌" aria-label="访问令牌" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div class="modal-actions">
         <button class="btn btn-ghost btn-sm" id="tokenCancel" type="button">取消</button>
         <button class="btn btn-primary btn-sm" id="tokenSubmit" type="button">提交</button>

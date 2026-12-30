@@ -44,10 +44,11 @@ type Workspace struct {
 	Title          string
 	Author         string
 	OutputPath     string
-	Cover          *CoverInfo
-	Chapters       []ChapterItem
-	SelectedChapID int
-	Preview        *ChapterPreview
+	Cover           *CoverInfo
+	Chapters        []ChapterItem
+	ChaptersVersion uint64
+	SelectedChapID  int
+	Preview         *ChapterPreview
 
 	// 页面路由 ("overview" | "chapters" | "style" | "batch" | "settings")
 	ActivePage string
@@ -296,6 +297,7 @@ func (w *Workspace) LoadBookAsync(path string) {
 		}
 		if derr != nil {
 			w.Chapters = nil
+			w.ChaptersVersion++
 			w.SelectedChapID = 0
 			w.Preview = nil
 			w.StatusMessage = fmt.Sprintf("已加载 %s，但分章失败: %v", book.FileName, derr)
@@ -305,6 +307,7 @@ func (w *Workspace) LoadBookAsync(path string) {
 			w.ToastSeq++
 		} else {
 			w.Chapters = chapters
+			w.ChaptersVersion++
 			w.SelectedChapID = selectedID
 			w.Preview = preview
 			w.StatusMessage = fmt.Sprintf("已加载 %s（%s，共 %d 章%s）", book.FileName, book.Encoding, len(chapters), lossyHint)
@@ -355,9 +358,11 @@ func (w *Workspace) RedetectChaptersAsync() {
 			w.ToastSeq++
 		} else {
 			w.Chapters = chapters
+			w.ChaptersVersion++
 			w.SelectedChapID = selectedID
 			w.Preview = preview
 			w.EditingChapID = 0
+			w.EditingChapTitle = ""
 			w.StatusMessage = fmt.Sprintf("重新识别完成，共 %d 章", len(chapters))
 			w.StatusIsError = false
 			w.ToastMessage = w.StatusMessage
@@ -387,6 +392,10 @@ func (w *Workspace) SelectChapter(chapID int) {
 		return
 	}
 	w.SelectedChapID = chapID
+	if w.EditingChapID != 0 && w.EditingChapID != chapID {
+		w.EditingChapID = 0
+		w.EditingChapTitle = ""
+	}
 	splitCfg := w.Cfg.Split
 	w.mu.Unlock()
 
