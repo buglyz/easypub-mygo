@@ -40,19 +40,19 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 				// 页面标题行
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Wrap().PaddingX(4).Children(func() {
 					ui.Column(c).Gap(2).Children(func() {
-						ui.Text(c, "批量目录转换").FontSize(16).FontWeight(500).TextColor(th.Text)
-						ui.Text(c, "扫描目录下全部 .txt / .utf8 / .gbk 文件并发生成 EPUB").FontSize(12).TextColor(th.TextMuted)
+						ui.Text(c, "批量目录转换").FontSize(17).FontWeight(500).TextColor(th.Text)
+						ui.Text(c, "扫描目录下全部 .txt / .utf8 / .gbk 文件并发生成 EPUB").FontSize(13).TextColor(th.TextMuted)
 					})
 					if running {
 						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 							components.Spinner(c, components.SpinnerRing).Width(14).Height(14)
 							ui.Text(c, fmt.Sprintf("转换中 %d / %d", bp.Done, bp.Total)).
-								Font(folioMonoFont).FontSize(12).FontFeatures("tnum").TextColor(th.Text)
+								Font(folioMonoFont).FontSize(13).FontFeatures("tnum").TextColor(th.Text)
 						})
 					} else if bp.CanceledFlag {
 						ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 							renderStatusDot(c, th.Warning)
-							ui.Text(c, "已取消").FontSize(12).TextColor(th.Warning)
+							ui.Text(c, "已取消").FontSize(13).TextColor(th.Warning)
 						})
 					}
 				})
@@ -69,7 +69,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 								a.WS.BatchInputDir = inDir
 								a.WS.Unlock()
 							}
-							if components.Button(c, "选择目录", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12).Disabled(running).Clicked() {
+							if components.Button(c, "选择目录", components.ButtonOutline).Height(34).PaddingX(12).FontSize(13).Disabled(running).Clicked() {
 								a.pickDirectoryAsync("选择 TXT 输入目录", func(dir string) {
 									a.WS.Lock()
 									a.WS.BatchInputDir = dir
@@ -92,7 +92,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 								a.WS.BatchOutputDir = outDir
 								a.WS.Unlock()
 							}
-							if components.Button(c, "选择目录", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12).Disabled(running).Clicked() {
+							if components.Button(c, "选择目录", components.ButtonOutline).Height(34).PaddingX(12).FontSize(13).Disabled(running).Clicked() {
 								a.pickDirectoryAsync("选择 EPUB 输出目录", func(dir string) {
 									a.WS.Lock()
 									a.WS.BatchOutputDir = dir
@@ -111,7 +111,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 							col.Grow(1).Shrink(1)
 						}
 						col.Children(func() {
-							ui.Text(c, "统一作者").FontSize(12).TextColor(ft.Secondary)
+							ui.Text(c, "统一作者").FontSize(13).TextColor(ft.Secondary)
 							box := components.TextBox(c, &author, components.TextBoxOptions{}).
 								FillWidth().Height(32).Placeholder("选填").Disabled(running)
 							if box.Changed() {
@@ -129,7 +129,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 							col.Width(160)
 						}
 						col.Children(func() {
-							ui.Text(c, "并发线程数").FontSize(12).TextColor(ft.Secondary)
+							ui.Text(c, "并发线程数").FontSize(13).TextColor(ft.Secondary)
 							jf := float64(jobs)
 							n := components.NumberInput(c, &jf, 1, 32, 1)
 							n.FillWidth().Height(32).Disabled(running)
@@ -170,14 +170,14 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 
 						ui.Row(c).Gap(8).Children(func() {
 							if !running && bp.OutputDir != "" && len(items) > 0 {
-								if components.Button(c, "打开输出目录", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12).Clicked() {
+								if components.Button(c, "打开输出目录", components.ButtonOutline).Height(34).PaddingX(12).FontSize(13).Clicked() {
 									if err := OpenInExplorer(bp.OutputDir); err != nil {
 										a.WS.SetToast("打开目录失败: "+err.Error(), true)
 									}
 								}
 							}
 							if running {
-								if components.Button(c, "取消任务", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12).Clicked() {
+								if components.Button(c, "取消任务", components.ButtonOutline).Height(34).PaddingX(12).FontSize(13).Clicked() {
 									a.WS.CancelBatch()
 								}
 							} else {
@@ -216,7 +216,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 							})
 							if !running && bp.Duration > 0 {
 								ui.Text(c, fmt.Sprintf("耗时 %d ms", bp.Duration)).
-									Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(th.TextMuted)
+									Font(folioMonoFont).FontSize(12.5).FontFeatures("tnum").TextColor(th.TextMuted)
 							}
 						})
 
@@ -224,7 +224,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 							ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).
 								Background(ft.DangerSoft).Radius(8).Children(func() {
 								renderStatusDot(c, th.Danger)
-								ui.Text(c, bp.LastError).FontSize(12).TextColor(th.Danger).Grow(1).Shrink(1)
+								ui.Text(c, bp.LastError).FontSize(13).TextColor(th.Danger).Grow(1).Shrink(1)
 							})
 						}
 
@@ -234,18 +234,18 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 								it := items[i]
 								ui.Row(c).FillWidth().Padding(8, 12).AlignItems(ui.Center).
 									Justify(ui.SpaceBetween).Gap(12).Children(func() {
-									ui.Text(c, it.FileName).FontSize(13).TextColor(th.Text).SingleLine().Grow(1).Shrink(1).TruncateMiddle()
+									ui.Text(c, it.FileName).FontSize(14).TextColor(th.Text).SingleLine().Grow(1).Shrink(1).TruncateMiddle()
 									switch it.Status {
 									case "ok":
 										ui.Text(c, fmt.Sprintf("%s · %d 章", it.Encoding, it.Chapters)).
-											Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(th.TextMuted)
+											Font(folioMonoFont).FontSize(12.5).FontFeatures("tnum").TextColor(th.TextMuted)
 										a.batchMetric(c, th.Success, "成功")
 									case "skipped":
 										a.batchMetric(c, th.TextMuted, "已跳过")
 									case "canceled":
 										a.batchMetric(c, th.Warning, "已取消")
 									default:
-										ui.Text(c, it.Error).FontSize(11.5).TextColor(th.Danger).SingleLine().MaxWidth(errMaxW).TruncateMiddle()
+										ui.Text(c, it.Error).FontSize(12.5).TextColor(th.Danger).SingleLine().MaxWidth(errMaxW).TruncateMiddle()
 										a.batchMetric(c, th.Danger, "失败")
 									}
 								})
@@ -262,6 +262,6 @@ func (a *AppUI) batchMetric(c *ui.Context, dotColor ui.Color, text string) {
 	th := c.Theme()
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
 		renderStatusDot(c, dotColor)
-		ui.Text(c, text).Font(folioMonoFont).FontSize(12).FontFeatures("tnum").TextColor(th.Text)
+		ui.Text(c, text).Font(folioMonoFont).FontSize(13).FontFeatures("tnum").TextColor(th.Text)
 	})
 }

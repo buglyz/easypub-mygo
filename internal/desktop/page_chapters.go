@@ -35,11 +35,11 @@ func (a *AppUI) viewChaptersPage(c *ui.Context) {
 					Background(ft.Raised).Border(1, th.Border).Radius(8).Children(func() {
 					components.Icon(c, lucide.List()).Width(18).Height(18).TextColor(th.TextMuted)
 				})
-				ui.Text(c, "尚未导入文本").FontSize(15).FontWeight(500).TextColor(th.Text)
+				ui.Text(c, "尚未导入文本").FontSize(16).FontWeight(500).TextColor(th.Text)
 				ui.Text(c, "导入 TXT 后可搜索章节、按 F2 重命名、合并误切短章或按行手动切分").
-					FontSize(12.5).LineHeight(1.5).TextColor(th.TextMuted).TextAlign(ui.Center)
+					FontSize(13.5).LineHeight(1.5).TextColor(th.TextMuted).TextAlign(ui.Center)
 				ui.Box(c).Height(4)
-				if components.Button(c, "选择 TXT 文件", components.ButtonPrimary).Height(32).FontSize(13).Clicked() {
+				if components.Button(c, "选择 TXT 文件", components.ButtonPrimary).Height(34).FontSize(14).Clicked() {
 					a.pickTxtFileAsync()
 				}
 			})
@@ -58,7 +58,7 @@ func (a *AppUI) viewChaptersPage(c *ui.Context) {
 				if selectedTitle != "" {
 					hint = selectedTitle
 				}
-				ui.Text(c, hint).FontSize(12).TextColor(th.TextMuted).SingleLine().Shrink(1).TruncateMiddle()
+				ui.Text(c, hint).FontSize(13).TextColor(th.TextMuted).SingleLine().Shrink(1).TruncateMiddle()
 			})
 			ui.Box(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				if a.compactChapView == 1 {
@@ -154,19 +154,19 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 					a.WS.Unlock()
 				}
 				if onlyShort && len(filtered) > 0 {
-					if components.Button(c, "全部合并", components.ButtonGhost).Height(24).PaddingX(6).FontSize(11.5).Clicked() {
+					if components.Button(c, "全部合并", components.ButtonGhost).Height(26).PaddingX(6).FontSize(12.5).Clicked() {
 						a.setChaptersState(filtered, "excluded")
 					}
 				} else {
 					ui.Text(c, fmt.Sprintf("%d 项", len(filtered))).
-						Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(th.TextMuted)
+						Font(folioMonoFont).FontSize(12.5).FontFeatures("tnum").TextColor(th.TextMuted)
 				}
 			})
 
 			if hasModified {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, "已调整章节状态").FontSize(11.5).TextColor(th.TextMuted)
-					if components.Button(c, "全部还原", components.ButtonLink).FontSize(11.5).Clicked() {
+					ui.Text(c, "已调整章节状态").FontSize(12.5).TextColor(th.TextMuted)
+					if components.Button(c, "全部还原", components.ButtonLink).FontSize(12.5).Clicked() {
 						a.resetAllChaptersState()
 					}
 				})
@@ -176,7 +176,7 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 		// 章节列表主体
 		if len(filtered) == 0 {
 			ui.Column(c).FillWidth().Grow(1).Center().Padding(24).Children(func() {
-				ui.Text(c, "无匹配章节").FontSize(12.5).TextColor(th.TextMuted)
+				ui.Text(c, "无匹配章节").FontSize(13.5).TextColor(th.TextMuted)
 			})
 		} else {
 			a.chapterListState.Selected = &a.selectedChapIdx
@@ -200,20 +200,20 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 		// 底部操作条
 		ui.Row(c).FillWidth().Padding(10, 12).Gap(8).
 			BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-			if components.Button(c, "手动插章", components.ButtonSecondary).Grow(1).Height(28).FontSize(12).Clicked() {
+			if components.Button(c, "手动插章", components.ButtonSecondary).Grow(1).Height(32).FontSize(13).Clicked() {
 				a.WS.Lock()
 				a.WS.ShowInsertDialog = true
 				a.WS.InsertLineText = ""
 				a.WS.InsertTitle = ""
 				a.WS.Unlock()
 			}
-			if components.Button(c, "分章规则", components.ButtonGhost).Grow(1).Height(28).FontSize(12).Clicked() {
+			if components.Button(c, "分章规则", components.ButtonGhost).Grow(1).Height(32).FontSize(13).Clicked() {
 				a.WS.Lock()
 				a.WS.ShowSplitRuleDialog = true
 				a.WS.Unlock()
 			}
 			if lm.Compact && selectedID != 0 {
-				if components.Button(c, "查看正文", components.ButtonPrimary).Grow(1).Height(28).FontSize(12).Clicked() {
+				if components.Button(c, "查看正文", components.ButtonPrimary).Grow(1).Height(32).FontSize(13).Clicked() {
 					a.compactChapView = 1
 				}
 			}
@@ -246,10 +246,10 @@ func (a *AppUI) viewChapterRow(c *ui.Context, ch ChapterItem, isSelected, isEdit
 				a.WS.Unlock()
 			}
 			ui.Row(c).Gap(6).PaddingTop(4).Children(func() {
-				if components.Button(c, "确定", components.ButtonPrimary).Height(24).PaddingX(10).FontSize(11.5).Clicked() {
+				if components.Button(c, "确定", components.ButtonPrimary).Height(26).PaddingX(10).FontSize(12.5).Clicked() {
 					a.commitChapterRename(ch.ID, val)
 				}
-				if components.Button(c, "取消", components.ButtonGhost).Height(24).PaddingX(10).FontSize(11.5).Clicked() {
+				if components.Button(c, "取消", components.ButtonGhost).Height(26).PaddingX(10).FontSize(12.5).Clicked() {
 					a.WS.Lock()
 					a.WS.EditingChapID = 0
 					a.WS.Unlock()
@@ -269,7 +269,7 @@ func (a *AppUI) viewChapterRow(c *ui.Context, ch ChapterItem, isSelected, isEdit
 			if isSelected {
 				weight = 500
 			}
-			ui.Text(c, displayChapterTitle(ch)).FontSize(13).FontWeight(weight).
+			ui.Text(c, displayChapterTitle(ch)).FontSize(14).FontWeight(weight).
 				TextColor(titleColor).SingleLine().Grow(1).Shrink(1).TruncateMiddle()
 
 			switch {
@@ -283,7 +283,7 @@ func (a *AppUI) viewChapterRow(c *ui.Context, ch ChapterItem, isSelected, isEdit
 		})
 
 		ui.Text(c, fmt.Sprintf("L%d–%d · %d 字", ch.StartLine, ch.EndLine, ch.CharCount)).
-			Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(th.TextMuted)
+			Font(folioMonoFont).FontSize(12.5).FontFeatures("tnum").TextColor(th.TextMuted)
 	})
 
 	if row.DoubleClicked() && !isEditing {
@@ -315,7 +315,7 @@ func (a *AppUI) viewChapterRow(c *ui.Context, ch ChapterItem, isSelected, isEdit
 
 func (a *AppUI) folioInlineTag(c *ui.Context, text string, bg, fg ui.Color) {
 	ui.Row(c).Padding(1, 6).Radius(4).Background(bg).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(11).TextColor(fg).SingleLine()
+		ui.Text(c, text).FontSize(12).TextColor(fg).SingleLine()
 	})
 }
 

@@ -33,9 +33,9 @@ func (a *AppUI) viewInsertChapterDialog(c *ui.Context) {
 		panel.Width(dlgW).Padding(lm.CardPad()).Children(func() {
 			ui.Column(c).FillWidth().Gap(16).Children(func() {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					ui.Text(c, "按行号插入新章节").FontSize(15).FontWeight(500).TextColor(th.Text)
+					ui.Text(c, "按行号插入新章节").FontSize(16).FontWeight(500).TextColor(th.Text)
 					ui.Text(c, fmt.Sprintf("输入 1–%d 之间的原始行号，相邻章节区间将自动重算", totalLines)).
-						FontSize(12).TextColor(th.TextMuted)
+						FontSize(13).TextColor(th.TextMuted)
 				})
 
 				fieldRowWithHint(c, "起始行号", "从 1 开始计数", func() {
@@ -57,10 +57,10 @@ func (a *AppUI) viewInsertChapterDialog(c *ui.Context) {
 				})
 
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).PaddingTop(4).Children(func() {
-					if components.Button(c, "取消", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12.5).Clicked() {
+					if components.Button(c, "取消", components.ButtonOutline).Height(34).PaddingX(12).FontSize(13.5).Clicked() {
 						open = false
 					}
-					if components.Button(c, "插入章节", components.ButtonPrimary).Height(32).PaddingX(14).FontSize(12.5).Clicked() {
+					if components.Button(c, "插入章节", components.ButtonPrimary).Height(34).PaddingX(14).FontSize(13.5).Clicked() {
 						lineNo, err := strconv.Atoi(strings.TrimSpace(lineStr))
 						if err != nil {
 							a.WS.SetToast("请输入有效的整数行号", true)
@@ -139,7 +139,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 	}, func(panel ui.Element) {
 		panel.Width(dlgW).MaxHeight(maxH).Padding(lm.CardPad()).Children(func() {
 			ui.Column(c).FillWidth().Gap(16).Children(func() {
-				ui.Text(c, "章节识别与段落规则").FontSize(16).FontWeight(500).TextColor(th.Text)
+				ui.Text(c, "章节识别与段落规则").FontSize(17).FontWeight(500).TextColor(th.Text)
 
 				ui.Scroll(c).FillWidth().MaxHeight(scrollMaxH).Children(func() {
 					ui.Column(c).FillWidth().Gap(12).PaddingRight(8).Children(func() {
@@ -162,13 +162,13 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 						case "simple":
 							ui.Row(c).FillWidth().Gap(12).Children(func() {
 								ui.Column(c).Grow(1).Gap(6).Children(func() {
-									ui.Text(c, "前段标识").FontSize(12).TextColor(ft.Secondary)
+									ui.Text(c, "前段标识").FontSize(13).TextColor(ft.Secondary)
 									if components.TextBox(c, &split.SimpleRegP1, components.TextBoxOptions{}).FillWidth().Height(32).Changed() {
 										dirty = true
 									}
 								})
 								ui.Column(c).Grow(1).Gap(6).Children(func() {
-									ui.Text(c, "尾段标识").FontSize(12).TextColor(ft.Secondary)
+									ui.Text(c, "尾段标识").FontSize(13).TextColor(ft.Secondary)
 									if components.TextBox(c, &split.SimpleRegP3, components.TextBoxOptions{}).FillWidth().Height(32).Changed() {
 										dirty = true
 									}
@@ -272,7 +272,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 				}
 
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).PaddingTop(4).Children(func() {
-					if components.Button(c, "关闭", components.ButtonOutline).Height(32).PaddingX(12).FontSize(12.5).Clicked() {
+					if components.Button(c, "关闭", components.ButtonOutline).Height(34).PaddingX(12).FontSize(13.5).Clicked() {
 						open = false
 					}
 					if hasBook {

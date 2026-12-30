@@ -37,14 +37,14 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 	ui.Column(c).Fill().Background(th.Background).Children(func() {
 		// 方向 C 顶部紧凑参数工具条：
 		// 常规/大窗（>=1160px）单行排布且下拉框零截断；中/窄窗自动平滑换行避免溢出。
-		ui.Row(c).FillWidth().Padding(10, padX).AlignItems(ui.Center).Gap(10).Wrap().
+		ui.Row(c).FillWidth().Padding(10, padX).AlignItems(ui.Center).Gap(8).Wrap().
 			Background(th.Surface).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
 			// 第一组：核心排版数值与对齐方式（窄窗自动折行）
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Wrap().Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
 				lh := float64(style.LineHeight)
 				a.styleRibbonControl(c, "行高", "%", func() {
 					n := components.NumberInput(c, &lh, 100, 300, 10)
-					n.Width(62).Height(30)
+					n.Width(64).Height(32)
 					if n.Changed() {
 						style.LineHeight = int(math.Round(lh))
 						dirty = true
@@ -54,7 +54,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				fs := float64(style.FontSize)
 				a.styleRibbonControl(c, "字号", "%", func() {
 					n := components.NumberInput(c, &fs, 60, 220, 5)
-					n.Width(62).Height(30)
+					n.Width(64).Height(32)
 					if n.Changed() {
 						style.FontSize = int(math.Round(fs))
 						dirty = true
@@ -64,7 +64,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				mt := float64(style.MarginTop)
 				a.styleRibbonControl(c, "段前距", "px", func() {
 					n := components.NumberInput(c, &mt, 0, 40, 1)
-					n.Width(56).Height(30)
+					n.Width(58).Height(32)
 					if n.Changed() {
 						style.MarginTop = int(math.Round(mt))
 						dirty = true
@@ -74,7 +74,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				indent := style.Indent
 				a.styleRibbonControl(c, "缩进", "em", func() {
 					n := components.NumberInput(c, &indent, 0, 4, 0.5)
-					n.Width(56).Height(30)
+					n.Width(58).Height(32)
 					if n.Changed() {
 						style.Indent = math.Round(indent*10) / 10
 						dirty = true
@@ -88,9 +88,9 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 					{Value: 3, Label: "右对齐"},
 				}
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, "对齐").FontSize(12).TextColor(ft.Secondary).SingleLine()
+					ui.Text(c, "对齐").FontSize(13).TextColor(ft.Secondary).SingleLine()
 					sel := components.NativeSelect(c, &style.TextAlign, alignOpts)
-					sel.Trigger.Width(112).Height(30)
+					sel.Trigger.Width(116).Height(32)
 					if sel.Changed() {
 						dirty = true
 					}
@@ -108,9 +108,9 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 						})
 					}
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
-						ui.Text(c, "阅读器").FontSize(12).TextColor(ft.Secondary).SingleLine()
+						ui.Text(c, "阅读器").FontSize(13).TextColor(ft.Secondary).SingleLine()
 						sel := components.NativeSelect(c, &style.FontIndex, opts)
-						sel.Trigger.Width(readerW).Height(30)
+						sel.Trigger.Width(readerW).Height(32)
 						if sel.Changed() {
 							dirty = true
 						}
@@ -120,7 +120,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				ui.Spacer(c)
 
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-					if components.Button(c, "恢复默认", components.ButtonGhost).Height(30).PaddingX(10).FontSize(12).Clicked() {
+					if components.Button(c, "恢复默认", components.ButtonGhost).Height(32).PaddingX(10).FontSize(13).Clicked() {
 						style = StyleConfig{
 							LineHeight: 120,
 							FontSize:   100,
@@ -131,7 +131,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 						}
 						dirty = true
 					}
-					if components.Button(c, "保存配置", components.ButtonSecondary).Height(30).PaddingX(10).FontSize(12).Clicked() {
+					if components.Button(c, "保存配置", components.ButtonSecondary).Height(32).PaddingX(10).FontSize(13).Clicked() {
 						a.saveCurrentConfig()
 					}
 				})
@@ -182,10 +182,10 @@ func (a *AppUI) styleRibbonControl(c *ui.Context, label, unit string, input func
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(ft.Secondary).SingleLine()
+		ui.Text(c, label).FontSize(13).TextColor(ft.Secondary).SingleLine()
 		input()
 		if unit != "" {
-			ui.Text(c, unit).Font(folioMonoFont).FontSize(11.5).TextColor(th.TextMuted).SingleLine()
+			ui.Text(c, unit).Font(folioMonoFont).FontSize(12.5).TextColor(th.TextMuted).SingleLine()
 		}
 	})
 }

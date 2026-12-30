@@ -59,9 +59,9 @@ func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 						meta += " · 已标记删除"
 					}
 				}
-				ui.Text(c, title).FontSize(14).FontWeight(500).TextColor(th.Text).SingleLine().TruncateMiddle()
+				ui.Text(c, title).FontSize(15).FontWeight(500).TextColor(th.Text).SingleLine().TruncateMiddle()
 				if meta != "" {
-					ui.Text(c, meta).Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(th.TextMuted)
+					ui.Text(c, meta).Font(folioMonoFont).FontSize(12.5).FontFeatures("tnum").TextColor(th.TextMuted)
 				}
 			})
 
@@ -75,7 +75,7 @@ func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 
 		if preview == nil {
 			ui.Column(c).FillWidth().Grow(1).Center().Children(func() {
-				ui.Text(c, "在左侧点选章节查看内容").FontSize(13).TextColor(th.TextMuted)
+				ui.Text(c, "在左侧点选章节查看内容").FontSize(14).TextColor(th.TextMuted)
 			})
 			return
 		}
@@ -147,7 +147,7 @@ func (a *AppUI) viewRawLinesPreview(c *ui.Context, preview *ChapterPreview) {
 			Background(th.Surface).Border(1, th.Border).Radius(10).Clip().Children(func() {
 			ui.Row(c).FillWidth().Padding(10, 16).
 				BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-				ui.Text(c, "点击任意行右侧「在此切分」即可从该行拆分新章节").FontSize(12).TextColor(th.TextMuted)
+				ui.Text(c, "点击任意行右侧「在此切分」即可从该行拆分新章节").FontSize(13).TextColor(th.TextMuted)
 			})
 
 			for idx, raw := range preview.RawLines {
@@ -159,11 +159,11 @@ func (a *AppUI) viewRawLinesPreview(c *ui.Context, preview *ChapterPreview) {
 				}
 				row.Children(func() {
 					ui.Text(c, fmt.Sprintf("%d", lineNo)).
-						Font(folioMonoFont).FontSize(12).FontFeatures("tnum").
+						Font(folioMonoFont).FontSize(12.5).FontFeatures("tnum").
 						TextColor(th.TextMuted).Width(48).TextAlign(ui.End).Shrink(0)
-					ui.Text(c, lineText).FontSize(13).TextColor(th.Text).Grow(1).Shrink(1)
+					ui.Text(c, lineText).FontSize(14).TextColor(th.Text).Grow(1).Shrink(1)
 					if idx > 0 {
-						if components.Button(c, "在此切分", components.ButtonGhost).Height(24).PaddingX(8).FontSize(11.5).Shrink(0).Clicked() {
+						if components.Button(c, "在此切分", components.ButtonGhost).Height(26).PaddingX(8).FontSize(12.5).Shrink(0).Clicked() {
 							a.WS.Lock()
 							a.WS.ShowInsertDialog = true
 							a.WS.InsertLineText = fmt.Sprintf("%d", lineNo)
@@ -177,7 +177,7 @@ func (a *AppUI) viewRawLinesPreview(c *ui.Context, preview *ChapterPreview) {
 			if preview.Truncated {
 				ui.Row(c).FillWidth().Padding(12, 16).Justify(ui.Center).
 					BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-					ui.Text(c, "原始行视图仅展示前 300 行").FontSize(12).TextColor(th.TextMuted)
+					ui.Text(c, "原始行视图仅展示前 300 行").FontSize(13).TextColor(th.TextMuted)
 				})
 			}
 		})
@@ -253,9 +253,9 @@ func renderFolioPaper(c *ui.Context, opts folioPaperOptions) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).
 				PaddingBottom(12).MarginBottom(20).
 				BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-				ui.Text(c, bookHead).FontSize(12).TextColor(th.TextMuted).SingleLine().Shrink(1).TruncateMiddle()
+				ui.Text(c, bookHead).FontSize(13).TextColor(th.TextMuted).SingleLine().Shrink(1).TruncateMiddle()
 				if opts.LineRange != "" {
-					ui.Text(c, opts.LineRange).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").
+					ui.Text(c, opts.LineRange).Font(folioMonoFont).FontSize(12).FontFeatures("tnum").
 						TextColor(th.TextMuted).Shrink(0)
 				}
 			})
@@ -269,7 +269,7 @@ func renderFolioPaper(c *ui.Context, opts folioPaperOptions) {
 
 			// 衬线正文段落
 			if len(opts.Paragraphs) == 0 {
-				ui.Text(c, "本章节暂无正文段落").FontSize(13).TextColor(th.TextMuted).
+				ui.Text(c, "本章节暂无正文段落").FontSize(14).TextColor(th.TextMuted).
 					FillWidth().TextAlign(ui.Center).PaddingY(24)
 			} else {
 				ui.Column(c).FillWidth().Gap(marginTop).Children(func() {
@@ -294,7 +294,7 @@ func renderFolioPaper(c *ui.Context, opts folioPaperOptions) {
 					note = "预览已截断至前 300 段，实际导出 EPUB 包含完整正文"
 				}
 				ui.Text(c, note).
-					FontSize(11.5).TextColor(th.TextMuted).PaddingTop(16).FillWidth().TextAlign(ui.Center)
+					FontSize(12.5).TextColor(th.TextMuted).PaddingTop(16).FillWidth().TextAlign(ui.Center)
 			}
 
 			// 页脚刻度：排版参数或字数 + 阅读器方案
@@ -306,9 +306,9 @@ func renderFolioPaper(c *ui.Context, opts folioPaperOptions) {
 					footLeft = fmt.Sprintf("字号 %d%% · 行高 %d%% · 段距 %dpx · 缩进 %.1fem",
 						opts.Style.FontSize, opts.Style.LineHeight, opts.Style.MarginTop, opts.Style.Indent)
 				}
-				ui.Text(c, footLeft).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").
+				ui.Text(c, footLeft).Font(folioMonoFont).FontSize(12).FontFeatures("tnum").
 					TextColor(th.TextMuted).SingleLine().Shrink(1).TruncateMiddle()
-				ui.Text(c, readerLabel).Font(folioMonoFont).FontSize(11).TextColor(th.TextMuted).Shrink(0)
+				ui.Text(c, readerLabel).Font(folioMonoFont).FontSize(12).TextColor(th.TextMuted).Shrink(0)
 			})
 		})
 	})

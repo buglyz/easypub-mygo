@@ -136,10 +136,10 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 					components.Icon(c, lucide.Book()).Width(14).Height(14).TextColor(ft.AccentMark)
 				})
 			}
-			ui.Text(c, "EasyPub").FontSize(14).FontWeight(600).TextColor(th.Text).SingleLine().Shrink(0)
+			ui.Text(c, "EasyPub").FontSize(15).FontWeight(600).TextColor(th.Text).SingleLine().Shrink(0)
 			if showFileName {
-				ui.Text(c, "·").FontSize(13).TextColor(th.TextMuted).SingleLine().Shrink(0)
-				ui.Text(c, book.FileName).FontSize(12.5).TextColor(th.TextMuted).
+				ui.Text(c, "·").FontSize(14).TextColor(th.TextMuted).SingleLine().Shrink(0)
+				ui.Text(c, book.FileName).FontSize(13.5).TextColor(th.TextMuted).
 					SingleLine().MaxWidth(fileMaxW).Shrink(1).TruncateMiddle()
 			}
 		})
@@ -182,12 +182,12 @@ func (a *AppUI) BuildFlowNavBar(c *ui.Context) {
 
 	opts := folioTabsOptions{
 		HasActive:    hasActiveFlow,
-		ItemHeight:   36,
-		PadX:         22,
-		MinItemWidth: 112,
-		FontSize:     14.5,
-		StepFontSize: 13.5,
-		MetaFontSize: 12,
+		ItemHeight:   38,
+		PadX:         24,
+		MinItemWidth: 118,
+		FontSize:     15.5,
+		StepFontSize: 14.5,
+		MetaFontSize: 13,
 		TrackPad:     4,
 		Gap:          6,
 		TrackRadius:  10,
@@ -197,9 +197,9 @@ func (a *AppUI) BuildFlowNavBar(c *ui.Context) {
 	if lm.FillFlowNav() {
 		opts.PadX = 12
 		opts.MinItemWidth = 0
-		opts.FontSize = 14
-		opts.StepFontSize = 13
-		opts.MetaFontSize = 11.5
+		opts.FontSize = 14.5
+		opts.StepFontSize = 13.5
+		opts.MetaFontSize = 12.5
 		opts.TrackPad = 3
 		opts.Gap = 4
 		opts.TrackRadius = 9
@@ -207,7 +207,7 @@ func (a *AppUI) BuildFlowNavBar(c *ui.Context) {
 		opts.FillWidth = true
 	}
 
-	ui.Row(c).FillWidth().Height(54).Shrink(0).PaddingX(lm.PagePad()).
+	ui.Row(c).FillWidth().Height(58).Shrink(0).PaddingX(lm.PagePad()).
 		AlignItems(ui.Center).Justify(ui.Center).
 		Background(th.Surface).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
 		if nextIdx, ok := folioSegmentedTabsWithOptions(c, &a.flowTabIdx, opts, flowItems); ok {
@@ -292,7 +292,7 @@ func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 		ui.Box(c).Width(1).Height(16).MarginX(divMargin).Background(th.Border).Shrink(0)
 
 		// 次级导入按钮
-		if components.Button(c, "导入", components.ButtonOutline).Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
+		if components.Button(c, "导入", components.ButtonOutline).Height(30).PaddingX(11).FontSize(13).Disabled(busy).Clicked() {
 			a.pickTxtFileAsync()
 		}
 
@@ -308,7 +308,7 @@ func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 			keycap = ""
 		}
 		disabled := book == nil || busy
-		if folioPrimaryButton(c, convLabel, 28, 10, 12, disabled, keycap).Clicked() {
+		if folioPrimaryButton(c, convLabel, 30, 12, 13, disabled, keycap).Clicked() {
 			a.WS.StartConvertAsync()
 		}
 	})
@@ -505,14 +505,14 @@ func (a *AppUI) coverImageSource() *ui.Bitmap {
 
 func sectionLabel(c *ui.Context, text string) {
 	th := c.Theme()
-	ui.Text(c, text).FontSize(14).FontWeight(500).TextColor(th.Text)
+	ui.Text(c, text).FontSize(15).FontWeight(500).TextColor(th.Text)
 }
 
 func fieldRow(c *ui.Context, label string, content func()) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(ft.Secondary)
+		ui.Text(c, label).FontSize(13).TextColor(ft.Secondary)
 		content()
 	})
 }
@@ -522,9 +522,9 @@ func fieldRowWithHint(c *ui.Context, label, hint string, content func()) {
 	ft := FolioTokens(th.Dark)
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Text(c, label).FontSize(12).TextColor(ft.Secondary)
+			ui.Text(c, label).FontSize(13).TextColor(ft.Secondary)
 			if hint != "" {
-				ui.Text(c, hint).FontSize(11.5).TextColor(th.TextMuted)
+				ui.Text(c, hint).FontSize(12.5).TextColor(th.TextMuted)
 			}
 		})
 		content()

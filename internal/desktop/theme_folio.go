@@ -64,7 +64,7 @@ func ClearFolioPalette(dark bool) *ui.Theme {
 	if dark {
 		t := ui.DarkTheme()
 		t.Dark = true
-		t.FontSize = 13
+		t.FontSize = 14
 		t.Spacing = 3.5
 		t.Background = ui.Hex("#141415")
 		t.Surface = ui.Hex("#19191b")
@@ -89,7 +89,7 @@ func ClearFolioPalette(dark bool) *ui.Theme {
 	}
 
 	t := ui.LightTheme()
-	t.FontSize = 13
+	t.FontSize = 14
 	t.Spacing = 3.5
 	t.Background = ui.Hex("#fafafa")
 	t.Surface = ui.Hex("#ffffff")
@@ -158,7 +158,7 @@ func renderKeycap(c *ui.Context, text string, onPrimary bool) {
 	}
 	ui.Row(c).Height(20).PaddingX(5).AlignItems(ui.Center).Justify(ui.Center).
 		Background(bg).Border(1, border).Radius(4).Children(func() {
-		ui.Text(c, text).Font(folioMonoFont).FontSize(10.5).FontFeatures("tnum").TextColor(fg).SingleLine()
+		ui.Text(c, text).Font(folioMonoFont).FontSize(11.5).FontFeatures("tnum").TextColor(fg).SingleLine()
 	})
 }
 
@@ -210,7 +210,7 @@ func folioSwitch(c *ui.Context, on *bool, label string) ui.Element {
 		})
 
 		if label != "" {
-			lbl := ui.Text(c, label).FontSize(13).TextColor(th.Text).SingleLine()
+			lbl := ui.Text(c, label).FontSize(14).TextColor(th.Text).SingleLine()
 			if lbl.Clicked() {
 				*on = !*on
 				sw.SetChanged()
@@ -360,7 +360,7 @@ func folioSegmentedControl(c *ui.Context, selected *int, labels ...string) bool 
 		HasActive:  true,
 		ItemHeight: 26,
 		PadX:       10,
-		FontSize:   12,
+		FontSize:   13,
 		TrackPad:   2,
 		Gap:        2,
 	}, items)
