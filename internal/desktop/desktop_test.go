@@ -234,7 +234,7 @@ func TestHeadlessNativeUIRender(t *testing.T) {
 	ws := NewWorkspace(svc, nil)
 	appUI := NewAppUI(ws)
 
-	renderFrame := func(dark bool) {
+	renderFrameAt := func(w, h int, dark bool) {
 		appUI.darkMode = dark
 		img := ui.Render(func(c *ui.Context) {
 			c.SetTheme(ClearFolioPalette(dark))
@@ -250,11 +250,12 @@ func TestHeadlessNativeUIRender(t *testing.T) {
 					})
 				})
 			})
-		}, 1160, 780, 1)
-		if img == nil || img.Bounds().Dx() != 1160 || img.Bounds().Dy() != 780 {
-			t.Fatalf("无头渲染输出尺寸异常: %+v", img)
+		}, w, h, 1)
+		if img == nil || img.Bounds().Dx() != w || img.Bounds().Dy() != h {
+			t.Fatalf("无头渲染输出尺寸异常: %dx%d got=%+v", w, h, img)
 		}
 	}
+	renderFrame := func(dark bool) { renderFrameAt(1160, 780, dark) }
 
 	// 1. 空态遍历 5 个页面（浅色与深色）
 	for _, p := range []string{PageOverview, PageChapters, PageStyle, PageBatch, PageSettings} {
@@ -314,6 +315,175 @@ func TestHeadlessNativeUIRender(t *testing.T) {
 	ws.ShowSplitRuleDialog = false
 	ws.ShowInsertDialog = true
 	renderFrame(false)
+	ws.ShowInsertDialog = false
+
+	// 5. 三档响应式尺寸（1280×800 / 900×700 / 640×540）全页面渲染
+	for _, sz := range [][2]int{{1280, 800}, {900, 700}, {640, 540}} {
+		for _, p := range []string{PageOverview, PageChapters, PageStyle, PageBatch, PageSettings} {
+			ws.ActivePage = p
+			appUI.compactChapView = 0
+			renderFrameAt(sz[0], sz[1], false)
+		}
+		// 窄窗下章节页双视图切换及两个弹窗
+		if sz[0] < 820 {
+			ws.ActivePage = PageChapters
+			appUI.compactChapView = 1
+			renderFrameAt(sz[0], sz[1], true)
+			ws.ShowSplitRuleDialog = true
+			renderFrameAt(sz[0], sz[1], false)
+			ws.ShowSplitRuleDialog = false
+			ws.ShowInsertDialog = true
+			renderFrameAt(sz[0], sz[1], false)
+			ws.ShowInsertDialog = false
+		}
+	}
+}
+
+// TestResponsiveLayoutAndFlowNavGeometry 校验放大后的流程导航栏尺寸与居中/铺满表现，
+// 以及窄窗下概览堆叠、章节双视图切换与顶栏主按钮边界。
+func TestResponsiveLayoutAndFlowNavGeometry(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService("test", dir)
+	ws := NewWorkspace(svc, nil)
+	appUI := NewAppUI(ws)
+
+	txtPath := filepath.Join(dir, "resp.txt")
+	if err := os.WriteFile(txtPath, []byte("第1章 开篇\n　　第一段正文内容。\n第2章 转折\n　　第二段正文内容。\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	book, err := svc.LoadTxtFile(txtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chs, err := svc.DetectChapters(ws.Cfg.Split)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev, err := svc.GetChapterPreview(chs[0], ws.Cfg.Split)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.Book = book
+	ws.Title = book.InferredTitle
+	ws.Chapters = chs
+	ws.SelectedChapID = chs[0].ID
+	ws.Preview = prev
+
+	rootView := func(c *ui.Context) {
+		c.SetTheme(ClearFolioPalette(false))
+		ui.Box(c).Fill().Children(func() {
+			appUI.BuildContent(c)
+			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(48).
+				Padding(6, 8, 6, 8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Clip().Children(func() {
+					appUI.BuildHeaderLeading(c)
+				})
+				ui.Row(c).Shrink(0).Gap(4).Children(func() {
+					appUI.BuildHeaderActions(c)
+				})
+			})
+		})
+	}
+
+	// 1. 宽窗（1160×780）：流程导航高度 >= 34、互不重叠、相对窗口居中
+	wide := ui.NewTester(rootView, 1160, 780)
+	labels := []string{"1 概览", "2 章节", "3 排版"}
+	rects := make([]ui.Rect, len(labels))
+	for i, lbl := range labels {
+		r, ok := wide.Find(lbl)
+		if !ok {
+			t.Fatalf("宽窗未找到流程导航项 %q: %v", lbl, wide.Texts())
+		}
+		if r.H < 34 {
+			t.Fatalf("流程导航项 %q 高度过小: got=%v want>=34", lbl, r.H)
+		}
+		if i > 0 && r.X < rects[i-1].X+rects[i-1].W {
+			t.Fatalf("流程导航项 %q 与前一项重叠: prev=%+v cur=%+v", lbl, rects[i-1], r)
+		}
+		rects[i] = r
+	}
+	leftMargin := rects[0].X
+	rightMargin := 1160 - (rects[2].X + rects[2].W)
+	diff := leftMargin - rightMargin
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > 8 {
+		t.Fatalf("宽窗流程导航未居中: left=%v right=%v diff=%v", leftMargin, rightMargin, diff)
+	}
+
+	// 2. 窄窗（640×540）：三项落在 [0,640] 内、不重叠、总宽铺满且宽度相近
+	ws.ActivePage = PageOverview
+	narrow := ui.NewTester(rootView, 640, 540)
+	nRects := make([]ui.Rect, len(labels))
+	for i, lbl := range labels {
+		r, ok := narrow.Find(lbl)
+		if !ok {
+			t.Fatalf("窄窗未找到流程导航项 %q", lbl)
+		}
+		if r.X < 0 || r.X+r.W > 640 {
+			t.Fatalf("窄窗流程导航项 %q 超出边界: %+v", lbl, r)
+		}
+		if i > 0 && r.X < nRects[i-1].X+nRects[i-1].W {
+			t.Fatalf("窄窗流程导航项 %q 与前一项重叠: prev=%+v cur=%+v", lbl, nRects[i-1], r)
+		}
+		nRects[i] = r
+	}
+	minW, maxW := nRects[0].W, nRects[0].W
+	for _, r := range nRects[1:] {
+		if r.W < minW {
+			minW = r.W
+		}
+		if r.W > maxW {
+			maxW = r.W
+		}
+	}
+	if maxW-minW > 4 {
+		t.Fatalf("窄窗流程导航未等宽铺满: widths=(%v,%v,%v)", nRects[0].W, nRects[1].W, nRects[2].W)
+	}
+	if span := (nRects[2].X + nRects[2].W) - nRects[0].X; span < 580 {
+		t.Fatalf("窄窗流程导航总宽未铺满: span=%v", span)
+	}
+
+	// 窄窗顶栏主按钮收束为「生成」且完整落在窗口内
+	genRect, ok := narrow.Find("生成")
+	if !ok {
+		t.Fatalf("窄窗未找到顶栏主按钮「生成」: %v", narrow.Texts())
+	}
+	if genRect.X < 0 || genRect.X+genRect.W > 640 {
+		t.Fatalf("窄窗顶栏「生成」按钮溢出边界: %+v", genRect)
+	}
+
+	// 概览页窄窗纵向堆叠：首章预览标题 Y 坐标大于元数据卡片内「选择封面」按钮 Y 坐标
+	coverBtn, ok := narrow.Find("选择封面")
+	if !ok {
+		t.Fatalf("窄窗概览页未找到「选择封面」按钮")
+	}
+	previewTitle, ok := narrow.Find("首章排版实时预览")
+	if !ok {
+		t.Fatalf("窄窗概览页未找到「首章排版实时预览」")
+	}
+	if previewTitle.Y <= coverBtn.Y {
+		t.Fatalf("窄窗概览页未纵向堆叠: previewTitle=%+v coverBtn=%+v", previewTitle, coverBtn)
+	}
+
+	// 章节页窄窗渲染「章节目录 / 正文阅读」切换器并可点击切换
+	ws.ActivePage = PageChapters
+	appUI.compactChapView = 0
+	narrow.Frame()
+	if _, ok := narrow.Find("章节目录"); !ok {
+		t.Fatalf("窄窗章节页未渲染「章节目录」切换项")
+	}
+	if _, ok := narrow.Find("正文阅读"); !ok {
+		t.Fatalf("窄窗章节页未渲染「正文阅读」切换项")
+	}
+	if err := narrow.Click("正文阅读"); err != nil {
+		t.Fatalf("点击「正文阅读」失败: %v", err)
+	}
+	narrow.Frame()
+	if appUI.compactChapView != 1 {
+		t.Fatalf("点击「正文阅读」后视图未切换: got=%d want=1", appUI.compactChapView)
+	}
 }
 
 // TestTaskStateMutualExclusion 覆盖"单本转换与批量转换互斥"：

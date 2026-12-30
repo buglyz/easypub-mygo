@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"fmt"
-	"runtime"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -39,9 +38,10 @@ type AppUI struct {
 	chapFilterValid     bool
 	chapFilterCache     []ChapterItem
 
-	// 顶栏三步流程导航索引（供 ui.TabsBase 复用）
-	flowTabIdx     int
-	previewModeTab int // 0=排版预览, 1=原始行号
+	// 顶栏三步流程导航索引（供 ui.TabsBase 复用）与窄窗章节页视图切换（0=章节目录, 1=正文阅读）
+	flowTabIdx      int
+	previewModeTab  int // 0=排版预览, 1=原始行号
+	compactChapView int
 
 	mu          sync.Mutex
 	coverPath   string
@@ -107,15 +107,48 @@ func (a *AppUI) Invalidate() {
 	a.Win.Invalidate()
 }
 
-// BuildHeaderLeading 渲染顶栏左侧品牌标识、当前文件名与相对整窗居中的三步流程导航。
+// BuildHeaderLeading 渲染顶栏左侧品牌标识与当前文件名（窄窗下自动收缩并避免挤压右侧按钮）。
 func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
+	lm := currentLayout(c)
+
+	a.WS.Lock()
+	book := a.WS.Book
+	a.WS.Unlock()
+
+	showFileName := book != nil && lm.WinW >= 620
+	var fileMaxW float32 = 280
+	switch {
+	case lm.WinW < 760:
+		fileMaxW = 110
+	case lm.WinW < 920:
+		fileMaxW = 180
+	}
+
+	ui.Row(c).FillWidth().FillHeight().AlignItems(ui.Center).Gap(8).PaddingLeft(8).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(1).MinWidth(0).Children(func() {
+			ui.Row(c).Width(24).Height(24).Center().
+				Background(th.Surface).Border(1, ft.BorderStrong).Radius(6).Shrink(0).Children(func() {
+				components.Icon(c, lucide.Book()).Width(14).Height(14).TextColor(ft.AccentMark)
+			})
+			ui.Text(c, "EasyPub").FontSize(14).FontWeight(600).TextColor(th.Text).SingleLine().Shrink(0)
+			if showFileName {
+				ui.Text(c, "·").FontSize(13).TextColor(th.TextMuted).SingleLine().Shrink(0)
+				ui.Text(c, book.FileName).FontSize(12.5).TextColor(th.TextMuted).
+					SingleLine().MaxWidth(fileMaxW).Shrink(1).TruncateMiddle()
+			}
+		})
+	})
+}
+
+// BuildFlowNavBar 渲染紧贴顶栏下方的大号三步流程导航条（宽/中窗居中，窄窗三等分铺满）。
+func (a *AppUI) BuildFlowNavBar(c *ui.Context) {
+	th := c.Theme()
+	lm := currentLayout(c)
 
 	a.WS.Lock()
 	active := a.WS.ActivePage
-	book := a.WS.Book
-	busy := a.WS.Task.Busy()
 	chapCount := 0
 	for _, ch := range a.WS.Chapters {
 		if ch.State == "normal" {
@@ -123,25 +156,6 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 		}
 	}
 	a.WS.Unlock()
-
-	// 计算相对整窗居中所需的右侧补偿：按是否渲染 Ctrl+E 键帽与章节计数精确对齐右侧宽度，
-	// 使常规/大窗下三步分段导航居中于整窗，小窗不足空间时自动退回均分占位避免碰撞。
-	winW, _ := c.Size()
-	hasKeycap := book != nil && !busy
-	var rightReserve float32 = 292
-	if hasKeycap {
-		rightReserve = 354
-	}
-	if runtime.GOOS == "windows" {
-		rightReserve += 104
-	}
-	var navEstimate float32 = 200
-	if chapCount > 0 {
-		navEstimate = 216
-	}
-	const brandMinClear float32 = 228
-	rightGap := winW/2 - rightReserve - navEstimate/2
-	canTrueCenter := winW > 0 && rightGap >= 16 && (winW/2-navEstimate/2) >= brandMinClear
 
 	flowPages := []string{PageOverview, PageChapters, PageStyle}
 	hasActiveFlow := false
@@ -162,34 +176,40 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 		{StepNum: "3", Label: "排版"},
 	}
 
-	ui.Row(c).FillWidth().FillHeight().AlignItems(ui.Center).Gap(12).PaddingLeft(8).Children(func() {
-		// 左侧：平面装帧标 + 产品名 + 当前文件名（严格单行中间省略）
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Width(24).Height(24).Center().
-				Background(th.Surface).Border(1, ft.BorderStrong).Radius(6).Shrink(0).Children(func() {
-				components.Icon(c, lucide.Book()).Width(14).Height(14).TextColor(ft.AccentMark)
-			})
-			ui.Text(c, "EasyPub").FontSize(14).FontWeight(600).TextColor(th.Text).SingleLine().Shrink(0)
-			if book != nil {
-				ui.Text(c, "·").FontSize(13).TextColor(th.TextMuted).SingleLine().Shrink(0)
-				ui.Text(c, book.FileName).FontSize(12.5).TextColor(th.TextMuted).
-					SingleLine().MaxWidth(150).Shrink(1).TruncateMiddle()
-			}
-		})
+	opts := folioTabsOptions{
+		HasActive:    hasActiveFlow,
+		ItemHeight:   36,
+		PadX:         22,
+		MinItemWidth: 112,
+		FontSize:     14.5,
+		StepFontSize: 13.5,
+		MetaFontSize: 12,
+		TrackPad:     4,
+		Gap:          6,
+		TrackRadius:  10,
+		ItemRadius:   7,
+		FillWidth:    false,
+	}
+	if lm.FillFlowNav() {
+		opts.PadX = 12
+		opts.MinItemWidth = 0
+		opts.FontSize = 14
+		opts.StepFontSize = 13
+		opts.MetaFontSize = 11.5
+		opts.TrackPad = 3
+		opts.Gap = 4
+		opts.TrackRadius = 9
+		opts.ItemRadius = 7
+		opts.FillWidth = true
+	}
 
-		ui.Spacer(c)
-
-		// 中央：基于 ui.TabsBase 的三步流程分段导航（RoleTabList/RoleTab + 方向键导航）
-		if nextIdx, ok := folioSegmentedTabs(c, &a.flowTabIdx, hasActiveFlow, 28, 12, 12.5, 3, 4, flowItems); ok {
+	ui.Row(c).FillWidth().Height(54).Shrink(0).PaddingX(lm.PagePad()).
+		AlignItems(ui.Center).Justify(ui.Center).
+		Background(th.Surface).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
+		if nextIdx, ok := folioSegmentedTabsWithOptions(c, &a.flowTabIdx, opts, flowItems); ok {
 			if nextIdx >= 0 && nextIdx < len(flowPages) {
 				a.setActivePage(flowPages[nextIdx])
 			}
-		}
-
-		if canTrueCenter {
-			ui.Box(c).Width(rightGap).Shrink(0)
-		} else {
-			ui.Spacer(c)
 		}
 	})
 }
@@ -197,6 +217,7 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 // BuildHeaderActions 渲染顶栏右侧次级工具图标与全局唯一主按钮。
 func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 	th := c.Theme()
+	lm := currentLayout(c)
 
 	a.WS.Lock()
 	active := a.WS.ActivePage
@@ -208,7 +229,16 @@ func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 	busy := task.Busy()
 	batchRunning := task == TaskBatch
 
-	ui.Row(c).AlignItems(ui.Center).Gap(4).PaddingRight(8).Children(func() {
+	var rowGap float32 = 4
+	var padRight float32 = 8
+	var divMargin float32 = 4
+	if lm.NarrowHeader() {
+		rowGap = 2
+		padRight = 4
+		divMargin = 2
+	}
+
+	ui.Row(c).AlignItems(ui.Center).Gap(rowGap).PaddingRight(padRight).Children(func() {
 		// 批量转换入口（次级图标，运行中带状态点）
 		batchTip := "批量转换"
 		if batchRunning {
@@ -255,20 +285,26 @@ func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 		}
 
 		// 细线分隔
-		ui.Box(c).Width(1).Height(16).MarginX(4).Background(th.Border).Shrink(0)
+		ui.Box(c).Width(1).Height(16).MarginX(divMargin).Background(th.Border).Shrink(0)
 
 		// 次级导入按钮
 		if components.Button(c, "导入", components.ButtonOutline).Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
 			a.pickTxtFileAsync()
 		}
 
-		// 全屏唯一主操作：生成 EPUB + 快捷键帽
+		// 全屏唯一主操作：生成 EPUB + 快捷键帽（窄窗收束文案与隐藏键帽）
 		convLabel := "生成 EPUB"
 		if busy {
 			convLabel = "处理中..."
+		} else if lm.CompactHeaderAction() {
+			convLabel = "生成"
+		}
+		keycap := exportShortcutLabel()
+		if lm.NarrowHeader() {
+			keycap = ""
 		}
 		disabled := book == nil || busy
-		if folioPrimaryButton(c, convLabel, 28, 10, 12, disabled, exportShortcutLabel()).Clicked() {
+		if folioPrimaryButton(c, convLabel, 28, 10, 12, disabled, keycap).Clicked() {
 			a.WS.StartConvertAsync()
 		}
 	})
@@ -316,6 +352,9 @@ func (a *AppUI) BuildContent(c *ui.Context) {
 		// 顶栏实体 Surface 衬底 + 1px 底部分隔细线
 		ui.Box(c).FillWidth().Height(headerH).Shrink(0).
 			Background(th.Surface).BorderWidth(0, 0, 1, 0).BorderColor(th.Border)
+
+		// 独立大号三步流程导航栏（宽/中窗居中，窄窗三等分铺满）
+		a.BuildFlowNavBar(c)
 
 		ui.Box(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			switch active {

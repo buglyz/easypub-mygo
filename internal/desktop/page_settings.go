@@ -10,6 +10,8 @@ import (
 func (a *AppUI) viewSettingsPage(c *ui.Context) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
+	lm := currentLayout(c)
+	cardPad := lm.CardPad()
 
 	a.WS.Lock()
 	adv := a.WS.Cfg.Advanced
@@ -26,7 +28,7 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 	compress := adv.KindleGenCompress
 	alwaysOnTop := adv.AlwaysOnTop
 
-	ui.Scroll(c).Fill().Padding(24).Children(func() {
+	ui.Scroll(c).Fill().Padding(lm.PagePad()).Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(760).Gap(16).Children(func() {
 				ui.Column(c).FillWidth().Gap(2).PaddingX(4).Children(func() {
@@ -35,7 +37,7 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 				})
 
 				// 卡片 1：输出目录策略
-				ui.Column(c).FillWidth().Padding(20).Gap(12).
+				ui.Column(c).FillWidth().Padding(cardPad).Gap(12).
 					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 					sectionLabel(c, "输出目录策略")
 
@@ -62,9 +64,9 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 				})
 
 				// 卡片 2：MOBI 输出
-				ui.Column(c).FillWidth().Padding(20).Gap(12).
+				ui.Column(c).FillWidth().Padding(cardPad).Gap(12).
 					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Wrap().Children(func() {
 						sectionLabel(c, "MOBI6 内置引擎")
 						ui.Text(c, "纯 Go 实现 · 免 KindleGen").Font(folioMonoFont).FontSize(11).TextColor(th.TextMuted)
 					})
@@ -74,8 +76,14 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 					}
 
 					if enableMobi {
-						ui.Row(c).FillWidth().Gap(16).Children(func() {
-							ui.Column(c).Width(276).Shrink(0).Gap(6).Children(func() {
+						renderCompSelect := func(fill bool) {
+							col := ui.Column(c).Gap(6)
+							if fill {
+								col.FillWidth()
+							} else {
+								col.Width(276).Shrink(0)
+							}
+							col.Children(func() {
 								ui.Text(c, "压缩算法").FontSize(12).TextColor(ft.Secondary)
 								compOpts := []components.NativeSelectOption[int]{
 									{Value: 0, Label: "不压缩 (-c0)"},
@@ -88,22 +96,47 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 									a.WS.SetKindleGenCompress(compress)
 								}
 							})
-							ui.Column(c).Grow(1).Shrink(1).Gap(6).Children(func() {
+						}
+						renderCompNote := func(fill bool) {
+							col := ui.Column(c).Gap(6)
+							if fill {
+								col.FillWidth()
+							} else {
+								col.Grow(1).Shrink(1)
+							}
+							col.Children(func() {
 								ui.Text(c, "兼容说明").FontSize(12).TextColor(ft.Secondary)
 								ui.Text(c, "内置标准 MOBI6 生成器（含 NCX 目录索引与封面 JPEG 转码），支持全平台与 ARM 设备").
 									FontSize(12).LineHeight(1.45).TextColor(th.TextMuted).PaddingTop(4)
 							})
-						})
+						}
+						if lm.StackFormPairs() {
+							ui.Column(c).FillWidth().Gap(12).Children(func() {
+								renderCompSelect(true)
+								renderCompNote(true)
+							})
+						} else {
+							ui.Row(c).FillWidth().Gap(16).Children(func() {
+								renderCompSelect(false)
+								renderCompNote(false)
+							})
+						}
 					}
 				})
 
 				// 卡片 3：工作台与配置文件
-				ui.Column(c).FillWidth().Padding(20).Gap(16).
+				ui.Column(c).FillWidth().Padding(cardPad).Gap(16).
 					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 					sectionLabel(c, "工作台与配置文件")
 
-					ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Width(220).Gap(6).Children(func() {
+					renderThreshold := func(fill bool) {
+						col := ui.Column(c).Gap(6)
+						if fill {
+							col.FillWidth()
+						} else {
+							col.Width(220)
+						}
+						col.Children(func() {
 							ui.Text(c, "短章筛选字数阈值").FontSize(12).TextColor(ft.Secondary)
 							thVal := float64(shortThreshold)
 							n := components.NumberInput(c, &thVal, 50, 5000, 50)
@@ -112,7 +145,15 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 								a.WS.SetShortChapThreshold(int(math.Round(thVal)))
 							}
 						})
-						ui.Column(c).Grow(1).PaddingTop(20).Children(func() {
+					}
+					renderPin := func(fill bool) {
+						col := ui.Column(c)
+						if fill {
+							col.FillWidth()
+						} else {
+							col.Grow(1).PaddingTop(20)
+						}
+						col.Children(func() {
 							if folioSwitch(c, &alwaysOnTop, "窗口总在最前").Changed() {
 								a.WS.SetAlwaysOnTop(alwaysOnTop)
 								if a.Win != nil {
@@ -120,11 +161,22 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 								}
 							}
 						})
-					})
+					}
+					if lm.StackFormPairs() {
+						ui.Column(c).FillWidth().Gap(12).Children(func() {
+							renderThreshold(true)
+							renderPin(true)
+						})
+					} else {
+						ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+							renderThreshold(false)
+							renderPin(false)
+						})
+					}
 
 					ui.Divider(c)
 
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Wrap().Children(func() {
 						ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 							ui.Text(c, "当前配置文件（兼容原版 EasyPub config.xml）").FontSize(11.5).TextColor(th.TextMuted)
 							ui.Text(c, cfgPath).Font(folioMonoFont).FontSize(12).TextColor(th.Text).SingleLine().TruncateMiddle()

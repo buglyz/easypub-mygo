@@ -12,6 +12,12 @@ import (
 func (a *AppUI) viewBatchPage(c *ui.Context) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
+	lm := currentLayout(c)
+	cardPad := lm.CardPad()
+	errMaxW := float32(260)
+	if lm.Compact {
+		errMaxW = 150
+	}
 
 	a.WS.Lock()
 	inDir := a.WS.BatchInputDir
@@ -28,11 +34,11 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 	copy(items, bp.Items)
 	a.WS.Unlock()
 
-	ui.Scroll(c).Fill().Padding(24).Children(func() {
+	ui.Scroll(c).Fill().Padding(lm.PagePad()).Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(840).Gap(16).Children(func() {
 				// 页面标题行
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).PaddingX(4).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Wrap().PaddingX(4).Children(func() {
 					ui.Column(c).Gap(2).Children(func() {
 						ui.Text(c, "批量目录转换").FontSize(16).FontWeight(500).TextColor(th.Text)
 						ui.Text(c, "扫描目录下全部 .txt / .utf8 / .gbk 文件并发生成 EPUB").FontSize(12).TextColor(th.TextMuted)
@@ -52,7 +58,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 				})
 
 				// 参数配置卡片
-				ui.Column(c).FillWidth().Padding(20).Gap(16).
+				ui.Column(c).FillWidth().Padding(cardPad).Gap(16).
 					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 					fieldRowWithHint(c, "输入目录", "支持直接拖入文件夹到窗口", func() {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -97,8 +103,14 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 						})
 					})
 
-					ui.Row(c).FillWidth().Gap(16).Children(func() {
-						ui.Column(c).Grow(1).Shrink(1).Gap(6).Children(func() {
+					renderAuthor := func(fill bool) {
+						col := ui.Column(c).Gap(6)
+						if fill {
+							col.FillWidth()
+						} else {
+							col.Grow(1).Shrink(1)
+						}
+						col.Children(func() {
 							ui.Text(c, "统一作者").FontSize(12).TextColor(ft.Secondary)
 							box := components.TextBox(c, &author, components.TextBoxOptions{}).
 								FillWidth().Height(32).Placeholder("选填").Disabled(running)
@@ -108,7 +120,15 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 								a.WS.Unlock()
 							}
 						})
-						ui.Column(c).Width(160).Gap(6).Children(func() {
+					}
+					renderJobs := func(fill bool) {
+						col := ui.Column(c).Gap(6)
+						if fill {
+							col.FillWidth()
+						} else {
+							col.Width(160)
+						}
+						col.Children(func() {
 							ui.Text(c, "并发线程数").FontSize(12).TextColor(ft.Secondary)
 							jf := float64(jobs)
 							n := components.NumberInput(c, &jf, 1, 32, 1)
@@ -119,7 +139,18 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 								a.WS.Unlock()
 							}
 						})
-					})
+					}
+					if lm.StackFormPairs() {
+						ui.Column(c).FillWidth().Gap(12).Children(func() {
+							renderAuthor(true)
+							renderJobs(true)
+						})
+					} else {
+						ui.Row(c).FillWidth().Gap(16).Children(func() {
+							renderAuthor(false)
+							renderJobs(false)
+						})
+					}
 
 					ui.Divider(c)
 
@@ -160,7 +191,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 
 				// 进度与结果卡片
 				if bp.Total > 0 || running || bp.LastError != "" {
-					ui.Column(c).FillWidth().Padding(20).Gap(12).
+					ui.Column(c).FillWidth().Padding(cardPad).Gap(12).
 						Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 						ratio := 0.0
 						if bp.Total > 0 {
@@ -214,7 +245,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 									case "canceled":
 										a.batchMetric(c, th.Warning, "已取消")
 									default:
-										ui.Text(c, it.Error).FontSize(11.5).TextColor(th.Danger).SingleLine().MaxWidth(260).TruncateMiddle()
+										ui.Text(c, it.Error).FontSize(11.5).TextColor(th.Danger).SingleLine().MaxWidth(errMaxW).TruncateMiddle()
 										a.batchMetric(c, th.Danger, "失败")
 									}
 								})

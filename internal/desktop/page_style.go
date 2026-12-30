@@ -17,6 +17,13 @@ var samplePreviewParagraphs = []string{
 func (a *AppUI) viewStylePage(c *ui.Context) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
+	lm := currentLayout(c)
+
+	padX := float32(20)
+	const readerW float32 = 232
+	if lm.Compact {
+		padX = 14
+	}
 
 	a.WS.Lock()
 	style := a.WS.Cfg.Style
@@ -29,11 +36,11 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 
 	ui.Column(c).Fill().Background(th.Background).Children(func() {
 		// 方向 C 顶部紧凑参数工具条：
-		// 常规/大窗（>=1160px）单行排布且下拉框零截断；920px 小窗整洁收束为两行且操作按钮保持右对齐。
-		ui.Row(c).FillWidth().Padding(10, 20).AlignItems(ui.Center).Gap(10).Wrap().
+		// 常规/大窗（>=1160px）单行排布且下拉框零截断；中/窄窗自动平滑换行避免溢出。
+		ui.Row(c).FillWidth().Padding(10, padX).AlignItems(ui.Center).Gap(10).Wrap().
 			Background(th.Surface).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			// 第一组：核心排版数值与对齐方式
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(0).Children(func() {
+			// 第一组：核心排版数值与对齐方式（窄窗自动折行）
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Wrap().Children(func() {
 				lh := float64(style.LineHeight)
 				a.styleRibbonControl(c, "行高", "%", func() {
 					n := components.NumberInput(c, &lh, 100, 300, 10)
@@ -90,8 +97,8 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				})
 			})
 
-			// 第二组：阅读器方案 + 弹性空白 + 恢复默认/保存配置（小窗折至第 2 行时按钮仍贴右）
-			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(10).Children(func() {
+			// 第二组：阅读器方案 + 弹性空白 + 恢复默认/保存配置（小窗折行时按钮仍贴右）
+			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Wrap().Children(func() {
 				if len(ereaders) > 0 {
 					opts := make([]components.NativeSelectOption[int], 0, len(ereaders))
 					for _, er := range ereaders {
@@ -103,7 +110,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
 						ui.Text(c, "阅读器").FontSize(12).TextColor(ft.Secondary).SingleLine()
 						sel := components.NativeSelect(c, &style.FontIndex, opts)
-						sel.Trigger.Width(232).Height(30)
+						sel.Trigger.Width(readerW).Height(30)
 						if sel.Changed() {
 							dirty = true
 						}
@@ -154,7 +161,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 			truncated = preview.Truncated
 		}
 
-		ui.Scroll(c).FillWidth().Grow(1).Padding(24, 28).Children(func() {
+		ui.Scroll(c).FillWidth().Grow(1).Padding(lm.PagePad()).Children(func() {
 			renderFolioPaper(c, folioPaperOptions{
 				BookTitle:     bookTitle,
 				ChapterTitle:  chapTitle,

@@ -39,176 +39,212 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 		return
 	}
 
+	lm := currentLayout(c)
+	pagePad := lm.PagePad()
+
+	renderMeta := func(col ui.Element) {
+		col.Children(func() {
+			a.viewOverviewMetaCard(c, book, title, author, outputPath, cover, busy, normalChaps, totalChaps)
+			a.viewOverviewStatusStrip(c, busy, busyMsg, lastConvert, statusMsg, statusIsErr, book.LossyDecode)
+		})
+	}
+	renderPreview := func(alignCenter bool) {
+		body := func() {
+			a.viewOverviewPreviewColumn(c, title, preview, styleCfg, ereaderName)
+		}
+		if alignCenter {
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Children(body)
+		} else {
+			ui.Column(c).FillWidth().Gap(12).Children(body)
+		}
+	}
+
+	ui.Scroll(c).Fill().Padding(pagePad).Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			if lm.StackOverview() {
+				// 窄窗（<920px）：纵向单列堆叠，元数据在前、首章预览在后
+				ui.Column(c).FillWidth().MaxWidth(680).Gap(16).Children(func() {
+					renderMeta(ui.Column(c).FillWidth().Gap(16))
+					renderPreview(false)
+				})
+				return
+			}
+			// 常规/大窗（>=920px）：方向 C 双页摊开（Open Book Spread）
+			leftW := float32(380)
+			gap := float32(24)
+			if lm.Medium {
+				leftW = 340
+				gap = 18
+			}
+			ui.Row(c).FillWidth().MaxWidth(1160).Gap(gap).AlignItems(ui.Start).Children(func() {
+				renderMeta(ui.Column(c).Width(leftW).Shrink(0).Gap(16))
+				renderPreview(true)
+			})
+		})
+	})
+}
+
+func (a *AppUI) viewOverviewMetaCard(c *ui.Context, book *LoadedBook, title, author, outputPath string, cover *CoverInfo, busy bool, normalChaps, totalChaps int) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
+	lm := currentLayout(c)
 
-	ui.Scroll(c).Fill().Padding(24).Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			// 方向 C 双页摊开（Open Book Spread）：左页封面与书志元数据 | 右页首章实时版心预览
-			ui.Row(c).FillWidth().MaxWidth(1160).Gap(24).AlignItems(ui.Start).Children(func() {
-				// 左页：装帧元数据 + 输出状态条
-				ui.Column(c).Width(380).Shrink(0).Gap(16).Children(func() {
-					ui.Column(c).FillWidth().Padding(20).Gap(16).
-						Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
-						// 顶部：装帧书封 + 书名/作者
-						ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
-							a.viewOverviewBookCover(c, title, author, book.Encoding, normalChaps, cover)
+	ui.Column(c).FillWidth().Padding(lm.CardPad()).Gap(16).
+		Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
+		// 顶部：装帧书封 + 书名/作者
+		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+			a.viewOverviewBookCover(c, title, author, book.Encoding, normalChaps, cover)
 
-							ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(12).Children(func() {
-								fieldRow(c, "书名", func() {
-									box := components.TextBox(c, &title, components.TextBoxOptions{}).
-										FillWidth().Height(32).Placeholder("从文件名或首行推断")
-									if box.Changed() {
-										a.WS.Lock()
-										a.WS.Title = title
-										a.WS.Unlock()
-									}
-								})
-
-								fieldRow(c, "作者", func() {
-									box := components.TextBox(c, &author, components.TextBoxOptions{}).
-										FillWidth().Height(32).Placeholder("选填")
-									if box.Changed() {
-										a.WS.Lock()
-										a.WS.Author = author
-										a.WS.Unlock()
-									}
-								})
-
-								ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-									coverLabel := "选择封面"
-									if cover != nil {
-										coverLabel = "更换封面"
-									}
-									if components.Button(c, coverLabel, components.ButtonSecondary).
-										Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
-										a.pickCoverImageAsync()
-									}
-									if cover != nil {
-										if a.folioHeaderIconBtn(c, lucide.X(), "清除自定义封面", false, false).Clicked() {
-											a.WS.Lock()
-											a.WS.Cover = nil
-											a.WS.Unlock()
-										}
-									}
-								})
-							})
-						})
-
-						ui.Divider(c)
-
-						// 输出路径
-						fieldRowWithHint(c, "输出路径", "留空同目录生成", func() {
-							defaultName := strings.TrimSuffix(book.FileName, filepath.Ext(book.FileName)) + ".epub"
-							box := components.TextBox(c, &outputPath, components.TextBoxOptions{}).
-								FillWidth().Height(32).Placeholder(defaultName)
-							if box.Changed() {
-								a.WS.Lock()
-								a.WS.OutputPath = outputPath
-								a.WS.Unlock()
-							}
-						})
-
-						// 编码有损提示
-						if book.LossyDecode {
-							ui.Box(c).FillWidth().Background(ft.WarningSoft).Border(1, th.Border).Radius(8).Clip().Children(func() {
-								ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(3).Background(th.Warning)
-								ui.Row(c).FillWidth().Padding(10, 12, 10, 16).Children(func() {
-									ui.Text(c, "源文件存在无法解码的字节，已用替换符代替，建议另存为 UTF-8 后重新导入").
-										FontSize(12).LineHeight(1.45).TextColor(th.Warning).FillWidth()
-								})
-							})
-						}
-
-						// 静默书志规格表（等宽对齐数字，零胶囊堆砌）
-						ui.Column(c).FillWidth().PaddingTop(12).Gap(8).
-							BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-							a.folioSpecRow(c, "编码与体积", fmt.Sprintf("%s · %s", book.Encoding, formatFileSize(book.SizeBytes)))
-							a.folioSpecRow(c, "有效章节", fmt.Sprintf("%d / %d", normalChaps, totalChaps))
-							a.folioSpecRow(c, "全书字数", formatCharCount(book.TotalChars))
-							a.folioSpecRow(c, "源文件", book.FileName)
-						})
-
-						// 源文件次级操作
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).
-							PaddingTop(8).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-							ui.Row(c).Gap(6).Children(func() {
-								if components.Button(c, "定位文件", components.ButtonGhost).Height(28).PaddingX(8).FontSize(12).Clicked() {
-									if err := OpenInExplorer(book.Path); err != nil {
-										a.WS.SetToast("打开目录失败: "+err.Error(), true)
-									}
-								}
-								if components.Button(c, "分章规则", components.ButtonGhost).Height(28).PaddingX(8).FontSize(12).Clicked() {
-									a.WS.Lock()
-									a.WS.ShowSplitRuleDialog = true
-									a.WS.Unlock()
-								}
-							})
-							if components.Button(c, "更换 TXT", components.ButtonOutline).Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
-								a.pickTxtFileAsync()
-							}
-						})
-					})
-
-					// 转换状态 / 结果 / 错误条
-					a.viewOverviewStatusStrip(c, busy, busyMsg, lastConvert, statusMsg, statusIsErr, book.LossyDecode)
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(12).Children(func() {
+				fieldRow(c, "书名", func() {
+					box := components.TextBox(c, &title, components.TextBoxOptions{}).
+						FillWidth().Height(32).Placeholder("从文件名或首行推断")
+					if box.Changed() {
+						a.WS.Lock()
+						a.WS.Title = title
+						a.WS.Unlock()
+					}
 				})
 
-				// 右页：首章（或当前选中章）实时版心预览，顶行与书页同置居中 MaxWidth(660) 容器严格齐边
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).FillWidth().MaxWidth(660).Gap(12).Children(func() {
-						ui.Row(c).FillWidth().PaddingX(2).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-							ui.Text(c, "首章排版实时预览").FontSize(12).TextColor(th.TextMuted)
-							ui.Row(c).Gap(4).Children(func() {
-								if components.Button(c, "进入章节校对", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
-									a.setActivePage(PageChapters)
-								}
-								if components.Button(c, "微调排版", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
-									a.setActivePage(PageStyle)
-								}
-							})
-						})
+				fieldRow(c, "作者", func() {
+					box := components.TextBox(c, &author, components.TextBoxOptions{}).
+						FillWidth().Height(32).Placeholder("选填")
+					if box.Changed() {
+						a.WS.Lock()
+						a.WS.Author = author
+						a.WS.Unlock()
+					}
+				})
 
-						if preview != nil {
-							const overviewPreviewMaxParas = 10
-							paras := preview.Paragraphs
-							truncated := preview.Truncated
-							truncNote := ""
-							if len(paras) > overviewPreviewMaxParas {
-								paras = paras[:overviewPreviewMaxParas]
-								truncated = true
-								truncNote = fmt.Sprintf("概览仅展示首章前 %d 段，完整正文请进入章节校对", overviewPreviewMaxParas)
-							}
-							renderFolioPaper(c, folioPaperOptions{
-								BookTitle:     title,
-								ChapterTitle:  preview.Title,
-								LineRange:     fmt.Sprintf("L%d–%d", preview.StartLine, preview.EndLine),
-								Paragraphs:    paras,
-								Style:         styleCfg,
-								EReaderName:   ereaderName,
-								CharCount:     preview.CharCount,
-								ShowFootSpecs: true,
-								Dimmed:        false,
-								Truncated:     truncated,
-								TruncatedNote: truncNote,
-							})
-						} else {
-							ui.Column(c).FillWidth().Padding(48, 32).Gap(12).Center().
-								Background(ft.Paper).Border(1, th.Border).Radius(10).Children(func() {
-								ui.Text(c, "暂无可预览的正文章节").FontSize(14).FontWeight(500).TextColor(th.Text)
-								ui.Text(c, "可调整分章规则后重新识别，或前往章节校对页手动切分").
-									FontSize(12.5).TextColor(th.TextMuted).TextAlign(ui.Center)
-								if components.Button(c, "打开分章规则", components.ButtonSecondary).Height(28).FontSize(12).Clicked() {
-									a.WS.Lock()
-									a.WS.ShowSplitRuleDialog = true
-									a.WS.Unlock()
-								}
-							})
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					coverLabel := "选择封面"
+					if cover != nil {
+						coverLabel = "更换封面"
+					}
+					if components.Button(c, coverLabel, components.ButtonSecondary).
+						Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
+						a.pickCoverImageAsync()
+					}
+					if cover != nil {
+						if a.folioHeaderIconBtn(c, lucide.X(), "清除自定义封面", false, false).Clicked() {
+							a.WS.Lock()
+							a.WS.Cover = nil
+							a.WS.Unlock()
 						}
-					})
+					}
 				})
 			})
 		})
+
+		ui.Divider(c)
+
+		// 输出路径
+		fieldRowWithHint(c, "输出路径", "留空同目录生成", func() {
+			defaultName := strings.TrimSuffix(book.FileName, filepath.Ext(book.FileName)) + ".epub"
+			box := components.TextBox(c, &outputPath, components.TextBoxOptions{}).
+				FillWidth().Height(32).Placeholder(defaultName)
+			if box.Changed() {
+				a.WS.Lock()
+				a.WS.OutputPath = outputPath
+				a.WS.Unlock()
+			}
+		})
+
+		// 编码有损提示
+		if book.LossyDecode {
+			ui.Box(c).FillWidth().Background(ft.WarningSoft).Border(1, th.Border).Radius(8).Clip().Children(func() {
+				ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(3).Background(th.Warning)
+				ui.Row(c).FillWidth().Padding(10, 12, 10, 16).Children(func() {
+					ui.Text(c, "源文件存在无法解码的字节，已用替换符代替，建议另存为 UTF-8 后重新导入").
+						FontSize(12).LineHeight(1.45).TextColor(th.Warning).FillWidth()
+				})
+			})
+		}
+
+		// 静默书志规格表（等宽对齐数字，零胶囊堆砌）
+		ui.Column(c).FillWidth().PaddingTop(12).Gap(8).
+			BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+			a.folioSpecRow(c, "编码与体积", fmt.Sprintf("%s · %s", book.Encoding, formatFileSize(book.SizeBytes)))
+			a.folioSpecRow(c, "有效章节", fmt.Sprintf("%d / %d", normalChaps, totalChaps))
+			a.folioSpecRow(c, "全书字数", formatCharCount(book.TotalChars))
+			a.folioSpecRow(c, "源文件", book.FileName)
+		})
+
+		// 源文件次级操作
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Wrap().
+			PaddingTop(8).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+			ui.Row(c).Gap(6).Children(func() {
+				if components.Button(c, "定位文件", components.ButtonGhost).Height(28).PaddingX(8).FontSize(12).Clicked() {
+					if err := OpenInExplorer(book.Path); err != nil {
+						a.WS.SetToast("打开目录失败: "+err.Error(), true)
+					}
+				}
+				if components.Button(c, "分章规则", components.ButtonGhost).Height(28).PaddingX(8).FontSize(12).Clicked() {
+					a.WS.Lock()
+					a.WS.ShowSplitRuleDialog = true
+					a.WS.Unlock()
+				}
+			})
+			if components.Button(c, "更换 TXT", components.ButtonOutline).Height(28).PaddingX(10).FontSize(12).Disabled(busy).Clicked() {
+				a.pickTxtFileAsync()
+			}
+		})
+	})
+}
+
+func (a *AppUI) viewOverviewPreviewColumn(c *ui.Context, title string, preview *ChapterPreview, styleCfg StyleConfig, ereaderName string) {
+	th := c.Theme()
+	ft := FolioTokens(th.Dark)
+
+	ui.Column(c).FillWidth().MaxWidth(660).Gap(12).Children(func() {
+		ui.Row(c).FillWidth().PaddingX(2).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Wrap().Children(func() {
+			ui.Text(c, "首章排版实时预览").FontSize(12).TextColor(th.TextMuted)
+			ui.Row(c).Gap(4).Children(func() {
+				if components.Button(c, "进入章节校对", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
+					a.setActivePage(PageChapters)
+				}
+				if components.Button(c, "微调排版", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
+					a.setActivePage(PageStyle)
+				}
+			})
+		})
+
+		if preview != nil {
+			const overviewPreviewMaxParas = 10
+			paras := preview.Paragraphs
+			truncated := preview.Truncated
+			truncNote := ""
+			if len(paras) > overviewPreviewMaxParas {
+				paras = paras[:overviewPreviewMaxParas]
+				truncated = true
+				truncNote = fmt.Sprintf("概览仅展示首章前 %d 段，完整正文请进入章节校对", overviewPreviewMaxParas)
+			}
+			renderFolioPaper(c, folioPaperOptions{
+				BookTitle:     title,
+				ChapterTitle:  preview.Title,
+				LineRange:     fmt.Sprintf("L%d–%d", preview.StartLine, preview.EndLine),
+				Paragraphs:    paras,
+				Style:         styleCfg,
+				EReaderName:   ereaderName,
+				CharCount:     preview.CharCount,
+				ShowFootSpecs: true,
+				Dimmed:        false,
+				Truncated:     truncated,
+				TruncatedNote: truncNote,
+			})
+		} else {
+			ui.Column(c).FillWidth().Padding(48, 32).Gap(12).Center().
+				Background(ft.Paper).Border(1, th.Border).Radius(10).Children(func() {
+				ui.Text(c, "暂无可预览的正文章节").FontSize(14).FontWeight(500).TextColor(th.Text)
+				ui.Text(c, "可调整分章规则后重新识别，或前往章节校对页手动切分").
+					FontSize(12.5).TextColor(th.TextMuted).TextAlign(ui.Center)
+				if components.Button(c, "打开分章规则", components.ButtonSecondary).Height(28).FontSize(12).Clicked() {
+					a.WS.Lock()
+					a.WS.ShowSplitRuleDialog = true
+					a.WS.Unlock()
+				}
+			})
+		}
 	})
 }
 
@@ -338,9 +374,17 @@ func (a *AppUI) viewOverviewStatusStrip(c *ui.Context, busy bool, busyMsg string
 func (a *AppUI) viewOverviewEmpty(c *ui.Context, busy bool, busyMsg, statusMsg string, statusIsErr bool) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
+	lm := currentLayout(c)
 
-	ui.Column(c).Fill().Center().Padding(32).Children(func() {
-		ui.Column(c).Width(520).Padding(36, 32).Gap(16).Center().
+	cardPadV := float32(36)
+	cardPadH := float32(32)
+	if lm.Compact {
+		cardPadV = 24
+		cardPadH = 20
+	}
+
+	ui.Column(c).Fill().Center().Padding(lm.PagePad()).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(520).Padding(cardPadV, cardPadH).Gap(16).Center().
 			Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 			if busy {
 				components.Spinner(c, components.SpinnerRing).Width(28).Height(28)
@@ -361,7 +405,7 @@ func (a *AppUI) viewOverviewEmpty(c *ui.Context, busy bool, busyMsg, statusMsg s
 			ui.Text(c, "自动探测 UTF-8 / GBK / GB18030 / Big5 / UTF-16 编码并切分章节，生成标准 EPUB 2.0 与 MOBI6").
 				FontSize(13).LineHeight(1.55).TextColor(th.TextMuted).TextAlign(ui.Center)
 
-			ui.Row(c).Gap(8).PaddingTop(4).Children(func() {
+			ui.Row(c).Gap(8).PaddingTop(4).Wrap().Justify(ui.Center).Children(func() {
 				if components.Button(c, "选择 TXT 文件", components.ButtonPrimary).Height(32).PaddingX(14).FontSize(13).Clicked() {
 					a.pickTxtFileAsync()
 				}

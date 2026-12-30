@@ -25,10 +25,12 @@ func (a *AppUI) viewInsertChapterDialog(c *ui.Context) {
 	}
 
 	th := c.Theme()
+	lm := currentLayout(c)
+	dlgW := min(float32(420), max(float32(300), lm.WinW-48))
 	components.Dialog(c, &open, components.DialogOptions{
 		Label: "手动插入章节",
 	}, func(panel ui.Element) {
-		panel.Width(420).Padding(24).Children(func() {
+		panel.Width(dlgW).Padding(lm.CardPad()).Children(func() {
 			ui.Column(c).FillWidth().Gap(16).Children(func() {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					ui.Text(c, "按行号插入新章节").FontSize(15).FontWeight(500).TextColor(th.Text)
@@ -126,16 +128,20 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
+	lm := currentLayout(c)
+	dlgW := min(float32(540), max(float32(320), lm.WinW-48))
+	maxH := min(float32(620), max(float32(380), lm.WinH-80))
+	scrollMaxH := max(float32(200), maxH-160)
 	dirty := false
 
 	components.Dialog(c, &open, components.DialogOptions{
 		Label: "分章规则设置",
 	}, func(panel ui.Element) {
-		panel.Width(540).MaxHeight(620).Padding(24).Children(func() {
+		panel.Width(dlgW).MaxHeight(maxH).Padding(lm.CardPad()).Children(func() {
 			ui.Column(c).FillWidth().Gap(16).Children(func() {
 				ui.Text(c, "章节识别与段落规则").FontSize(16).FontWeight(500).TextColor(th.Text)
 
-				ui.Scroll(c).FillWidth().MaxHeight(460).Children(func() {
+				ui.Scroll(c).FillWidth().MaxHeight(scrollMaxH).Children(func() {
 					ui.Column(c).FillWidth().Gap(12).PaddingRight(8).Children(func() {
 						modeOptions := []components.NativeSelectOption[string]{
 							{Value: "auto", Label: "自动识别"},

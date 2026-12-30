@@ -227,27 +227,71 @@ type folioTabItem struct {
 	Meta    string
 }
 
-// folioSegmentedTabs 基于 MyGo 原生 ui.TabsBase 渲染方向 C 矩形嵌套圆角分段器，
+// folioTabsOptions 控制基于 ui.TabsBase 的分段导航尺寸、间距与铺满方式。
+type folioTabsOptions struct {
+	HasActive    bool
+	ItemHeight   float32
+	PadX         float32
+	MinItemWidth float32
+	FontSize     float32
+	StepFontSize float32
+	MetaFontSize float32
+	TrackPad     float32
+	Gap          float32
+	TrackRadius  float32
+	ItemRadius   float32
+	FillWidth    bool
+}
+
+// folioSegmentedTabsWithOptions 基于 MyGo 原生 ui.TabsBase 渲染方向 C 矩形嵌套圆角分段器，
 // 完整保留 RoleTabList/RoleTab 语义、选中态播报及左右/Home/End 键盘导航。
-func folioSegmentedTabs(c *ui.Context, selected *int, hasActive bool, itemHeight, padX, fontSize, trackPad, gap float32, items []folioTabItem) (int, bool) {
+func folioSegmentedTabsWithOptions(c *ui.Context, selected *int, opts folioTabsOptions, items []folioTabItem) (int, bool) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
+
+	stepFontSize := opts.StepFontSize
+	if stepFontSize <= 0 {
+		stepFontSize = max(11, opts.FontSize-1)
+	}
+	metaFontSize := opts.MetaFontSize
+	if metaFontSize <= 0 {
+		metaFontSize = max(11, opts.FontSize-1.5)
+	}
+	trackRadius := opts.TrackRadius
+	if trackRadius <= 0 {
+		trackRadius = 8
+	}
+	itemRadius := opts.ItemRadius
+	if itemRadius <= 0 {
+		itemRadius = 6
+	}
 
 	chosen := *selected
 	clicked := -1
 
 	tabs := ui.TabsBase(c, selected, len(items))
-	tabs.List.AlignItems(ui.Center).Gap(gap).Padding(trackPad).
-		Background(ft.Raised).Border(1, th.Border).Radius(8).Shrink(0).Children(func() {
+	list := tabs.List.AlignItems(ui.Center).Gap(opts.Gap).Padding(opts.TrackPad).
+		Background(ft.Raised).Border(1, th.Border).Radius(trackRadius)
+	if opts.FillWidth {
+		list.FillWidth()
+	} else {
+		list.Shrink(0)
+	}
+	list.Children(func() {
 		for i, item := range items {
 			idx := i
-			active := hasActive && *selected == idx
+			active := opts.HasActive && *selected == idx
 			name := item.Label
 			if item.StepNum != "" {
 				name = item.StepNum + " " + item.Label
 			}
-			tab := tabs.Tab(idx).Height(itemHeight).PaddingX(padX).Radius(6).
+			tab := tabs.Tab(idx).Height(opts.ItemHeight).PaddingX(opts.PadX).Radius(itemRadius).
 				AlignItems(ui.Center).Justify(ui.Center).Gap(6).Label(name)
+			if opts.FillWidth {
+				tab.Grow(1).MinWidth(0)
+			} else if opts.MinItemWidth > 0 {
+				tab.MinWidth(opts.MinItemWidth)
+			}
 			bg := ui.Color{}
 			border := ui.Color{}
 			fg := ft.Secondary
@@ -270,11 +314,12 @@ func folioSegmentedTabs(c *ui.Context, selected *int, hasActive bool, itemHeight
 					if active {
 						numColor = ft.AccentMark
 					}
-					ui.Text(c, item.StepNum).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(numColor).SingleLine()
+					ui.Text(c, item.StepNum).Font(folioMonoFont).FontSize(stepFontSize).FontWeight(600).
+						FontFeatures("tnum").TextColor(numColor).SingleLine()
 				}
-				ui.Text(c, item.Label).FontSize(fontSize).FontWeight(weight).TextColor(fg).SingleLine()
+				ui.Text(c, item.Label).FontSize(opts.FontSize).FontWeight(weight).TextColor(fg).SingleLine()
 				if item.Meta != "" {
-					ui.Text(c, item.Meta).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(th.TextMuted).SingleLine()
+					ui.Text(c, item.Meta).Font(folioMonoFont).FontSize(metaFontSize).FontFeatures("tnum").TextColor(th.TextMuted).SingleLine()
 				}
 			})
 			if tab.Clicked() {
@@ -286,11 +331,23 @@ func folioSegmentedTabs(c *ui.Context, selected *int, hasActive bool, itemHeight
 	if tabs.List.Changed() {
 		return *selected, true
 	}
-	if !hasActive && clicked >= 0 {
+	if !opts.HasActive && clicked >= 0 {
 		*selected = clicked
 		return clicked, true
 	}
 	return chosen, false
+}
+
+// folioSegmentedTabs 保留既有位置参数签名，内部转发至 folioSegmentedTabsWithOptions。
+func folioSegmentedTabs(c *ui.Context, selected *int, hasActive bool, itemHeight, padX, fontSize, trackPad, gap float32, items []folioTabItem) (int, bool) {
+	return folioSegmentedTabsWithOptions(c, selected, folioTabsOptions{
+		HasActive:  hasActive,
+		ItemHeight: itemHeight,
+		PadX:       padX,
+		FontSize:   fontSize,
+		TrackPad:   trackPad,
+		Gap:        gap,
+	}, items)
 }
 
 // folioSegmentedControl 渲染与 WebUI .seg-tabs 一致的矩形嵌套圆角分段器（高 30px、圆角 8/6px、12px 字号）。
@@ -299,7 +356,14 @@ func folioSegmentedControl(c *ui.Context, selected *int, labels ...string) bool 
 	for i, l := range labels {
 		items[i] = folioTabItem{Label: l}
 	}
-	_, changed := folioSegmentedTabs(c, selected, true, 26, 10, 12, 2, 2, items)
+	_, changed := folioSegmentedTabsWithOptions(c, selected, folioTabsOptions{
+		HasActive:  true,
+		ItemHeight: 26,
+		PadX:       10,
+		FontSize:   12,
+		TrackPad:   2,
+		Gap:        2,
+	}, items)
 	return changed
 }
 

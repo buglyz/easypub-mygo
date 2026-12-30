@@ -12,6 +12,7 @@ import (
 
 func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 	th := c.Theme()
+	lm := currentLayout(c)
 
 	a.WS.Lock()
 	bookTitle := strings.TrimSpace(a.WS.Title)
@@ -33,10 +34,17 @@ func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 		bookTitle = "未命名书籍"
 	}
 
+	headPadV := float32(12)
+	headPadH := float32(20)
+	if lm.Compact {
+		headPadV = 10
+		headPadH = 14
+	}
+
 	ui.Column(c).Fill().Background(th.Background).Children(func() {
 		// 顶部章节操作栏
-		ui.Row(c).FillWidth().Padding(12, 20).AlignItems(ui.Center).
-			Justify(ui.SpaceBetween).Gap(12).Background(th.Surface).
+		ui.Row(c).FillWidth().Padding(headPadV, headPadH).AlignItems(ui.Center).
+			Justify(ui.SpaceBetween).Gap(10).Wrap().Background(th.Surface).
 			BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
 			ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				title := "未选择章节"
@@ -59,7 +67,7 @@ func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				if selectedChap != nil {
-					a.viewQuickChapterActions(c, *selectedChap)
+					a.viewQuickChapterActions(c, *selectedChap, !lm.Compact)
 				}
 				folioSegmentedControl(c, &a.previewModeTab, "排版预览", "原始行号")
 			})
@@ -72,7 +80,7 @@ func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 			return
 		}
 
-		ui.Scroll(c).FillWidth().Grow(1).Padding(24).Children(func() {
+		ui.Scroll(c).FillWidth().Grow(1).Padding(lm.PagePad()).Children(func() {
 			if a.previewModeTab == 0 {
 				dim := selectedChap != nil && selectedChap.State != "normal"
 				lineRange := fmt.Sprintf("L%d–%d", preview.StartLine, preview.EndLine)
@@ -99,7 +107,7 @@ func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 	})
 }
 
-func (a *AppUI) viewQuickChapterActions(c *ui.Context, ch ChapterItem) {
+func (a *AppUI) viewQuickChapterActions(c *ui.Context, ch ChapterItem, showKeycap bool) {
 	if a.folioHeaderIconBtn(c, lucide.Pencil(), "重命名当前章节 (F2)", false, false).Clicked() {
 		a.WS.Lock()
 		a.WS.EditingChapID = ch.ID
@@ -127,7 +135,9 @@ func (a *AppUI) viewQuickChapterActions(c *ui.Context, ch ChapterItem) {
 		a.setSingleChapterState(ch.ID, nextPurge)
 	}
 
-	renderKeycap(c, "F2", false)
+	if showKeycap {
+		renderKeycap(c, "F2", false)
+	}
 }
 
 func (a *AppUI) viewRawLinesPreview(c *ui.Context, preview *ChapterPreview) {
@@ -227,9 +237,14 @@ func renderFolioPaper(c *ui.Context, opts folioPaperOptions) {
 	}
 
 	ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		compact := currentLayout(c).Compact
+		padTop, padH, padBottom := float32(28), float32(36), float32(24)
+		if compact {
+			padTop, padH, padBottom = 20, 18, 18
+		}
 		paper := ui.Column(c).FillWidth().MaxWidth(660).
 			Background(ft.Paper).Border(1, th.Border).Radius(10).
-			Padding(28, 36, 24, 36)
+			Padding(padTop, padH, padBottom, padH)
 		if opts.Dimmed {
 			paper.Opacity(0.45)
 		}

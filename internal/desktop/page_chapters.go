@@ -10,15 +10,26 @@ import (
 )
 
 func (a *AppUI) viewChaptersPage(c *ui.Context) {
+	lm := currentLayout(c)
+	th := c.Theme()
+
 	a.WS.Lock()
 	hasBook := a.WS.Book != nil
+	chapTotal := len(a.WS.Chapters)
+	selectedID := a.WS.SelectedChapID
+	selectedTitle := ""
+	for i := range a.WS.Chapters {
+		if a.WS.Chapters[i].ID == selectedID {
+			selectedTitle = displayChapterTitle(a.WS.Chapters[i])
+			break
+		}
+	}
 	a.WS.Unlock()
 
 	if !hasBook {
-		th := c.Theme()
 		ft := FolioTokens(th.Dark)
-		ui.Column(c).Fill().Center().Padding(32).Children(func() {
-			ui.Column(c).Width(420).Padding(32).Gap(12).Center().
+		ui.Column(c).Fill().Center().Padding(lm.PagePad()).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(420).Padding(28, 24).Gap(12).Center().
 				Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 				ui.Row(c).Width(36).Height(36).Center().
 					Background(ft.Raised).Border(1, th.Border).Radius(8).Children(func() {
@@ -36,19 +47,52 @@ func (a *AppUI) viewChaptersPage(c *ui.Context) {
 		return
 	}
 
-	// 左（280px 章节目录）| 右（宽敞阅读预览 / 原始行切分）
-	ui.Split(c, &a.chaptersSplitWidth,
-		func() { a.viewChaptersListPane(c) },
-		func() { a.viewChaptersReaderPane(c) },
-	).SplitLimits(ui.SplitLimits{
+	if lm.Compact {
+		// 窄窗（<820px）：切换为单栏双视图（章节目录 / 正文阅读）
+		ui.Column(c).Fill().Children(func() {
+			ui.Row(c).FillWidth().Padding(8, 14).AlignItems(ui.Center).
+				Justify(ui.SpaceBetween).Gap(10).Background(th.Surface).
+				BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Shrink(0).Children(func() {
+				folioSegmentedControl(c, &a.compactChapView, "章节目录", "正文阅读")
+				hint := fmt.Sprintf("%d 章", chapTotal)
+				if selectedTitle != "" {
+					hint = selectedTitle
+				}
+				ui.Text(c, hint).FontSize(12).TextColor(th.TextMuted).SingleLine().Shrink(1).TruncateMiddle()
+			})
+			ui.Box(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				if a.compactChapView == 1 {
+					a.viewChaptersReaderPane(c)
+				} else {
+					a.viewChaptersListPane(c)
+				}
+			})
+		})
+		return
+	}
+
+	// 常规/大窗：左（章节目录）| 右（宽敞阅读预览 / 原始行切分）
+	limits := ui.SplitLimits{
 		FirstMin:  240,
 		FirstMax:  400,
 		SecondMin: 440,
-	}).SplitReset(280).Fill()
+	}
+	if lm.Medium {
+		limits = ui.SplitLimits{
+			FirstMin:  220,
+			FirstMax:  320,
+			SecondMin: 380,
+		}
+	}
+	ui.Split(c, &a.chaptersSplitWidth,
+		func() { a.viewChaptersListPane(c) },
+		func() { a.viewChaptersReaderPane(c) },
+	).SplitLimits(limits).SplitReset(280).Fill()
 }
 
 func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 	th := c.Theme()
+	lm := currentLayout(c)
 
 	a.WS.Lock()
 	search := a.WS.ChapterSearch
@@ -167,6 +211,11 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 				a.WS.Lock()
 				a.WS.ShowSplitRuleDialog = true
 				a.WS.Unlock()
+			}
+			if lm.Compact && selectedID != 0 {
+				if components.Button(c, "查看正文", components.ButtonPrimary).Grow(1).Height(28).FontSize(12).Clicked() {
+					a.compactChapView = 1
+				}
 			}
 		})
 	})
