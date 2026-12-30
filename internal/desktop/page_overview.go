@@ -255,9 +255,9 @@ func (a *AppUI) viewOverviewBookCover(c *ui.Context, title, author, encoding str
 func (a *AppUI) folioSpecRow(c *ui.Context, key, val string) {
 	th := c.Theme()
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-		ui.Text(c, key).FontSize(12).TextColor(th.TextMuted).Shrink(0)
+		ui.Text(c, key).FontSize(12).TextColor(th.TextMuted).SingleLine().Shrink(0)
 		ui.Text(c, val).Font(folioMonoFont).FontSize(12).FontFeatures("tnum").
-			TextColor(th.Text).Shrink(1).TruncateMiddle()
+			TextColor(th.Text).SingleLine().Shrink(1).TruncateMiddle()
 	})
 }
 

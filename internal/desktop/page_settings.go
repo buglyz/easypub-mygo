@@ -75,7 +75,7 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 
 					if enableMobi {
 						ui.Row(c).FillWidth().Gap(16).Children(func() {
-							ui.Column(c).Width(240).Gap(6).Children(func() {
+							ui.Column(c).Width(276).Shrink(0).Gap(6).Children(func() {
 								ui.Text(c, "压缩算法").FontSize(12).TextColor(ft.Secondary)
 								compOpts := []components.NativeSelectOption[int]{
 									{Value: 0, Label: "不压缩 (-c0)"},

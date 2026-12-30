@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
 )
 
 // FolioPalette 保存方向 C（澄明单轨流）在 Onevra 标准 ui.Theme 之外的补充材质令牌：
@@ -111,7 +112,8 @@ func ClearFolioPalette(dark bool) *ui.Theme {
 	return t
 }
 
-// ClearFolioTheme 适配 Onevra ShellOptions.Theme，自动响应系统高对比度与字号缩放。
+// ClearFolioTheme 适配 Onevra ShellOptions.Theme，保留方向 C 统一的 13px 基准字号体系，
+// 避免系统 TextScale 单独放大原生控件字号而与页面显式标题/按钮/定高控件产生层级倒挂。
 func ClearFolioTheme(c *ui.Context) *ui.Theme {
 	t := ClearFolioPalette(c.Theme().Dark)
 	p := c.Preferences()
@@ -120,9 +122,6 @@ func ClearFolioTheme(c *ui.Context) *ui.Theme {
 		t.TextMuted = t.TextMuted.Mix(t.Text, 0.4)
 		t.Focus.A = 255
 		t.Scrollbar = t.Scrollbar.Alpha(1.6)
-	}
-	if s := p.TextScale; s > 0 && s != 1 {
-		t.FontSize *= s
 	}
 	return t
 }
@@ -271,4 +270,27 @@ func boolToFloat(b bool) float32 {
 		return 1
 	}
 	return 0
+}
+
+// folioPrimaryButton 渲染方向 C 主按钮：禁用态采用清晰的石墨低对比面（ft.Raised + 细线边框 + 可读文字），
+// 避免暗色下象牙白底被压暗后出现灰底暗字，统一顶栏「生成 EPUB」与批量页「开始批量转换」的禁用态观感。
+func folioPrimaryButton(c *ui.Context, label string, height, padX, fontSize float32, disabled bool, keycap string) ui.Element {
+	th := c.Theme()
+	ft := FolioTokens(th.Dark)
+	if disabled {
+		return ui.ButtonBase(c).Label(label).Height(height).PaddingX(padX).Radius(th.Radius).
+			Background(ft.Raised).Border(1, th.Border).
+			AlignItems(ui.Center).Justify(ui.Center).Disabled(true).Children(func() {
+			ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(th.TextMuted).SingleLine()
+		})
+	}
+	b := components.Button(c, "", components.ButtonPrimary).
+		Label(label).Height(height).PaddingX(padX).Gap(6)
+	b.Children(func() {
+		ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(th.AccentText).SingleLine()
+		if keycap != "" {
+			renderKeycap(c, keycap, true)
+		}
+	})
+	return b
 }

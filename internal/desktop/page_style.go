@@ -37,7 +37,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				lh := float64(style.LineHeight)
 				a.styleRibbonControl(c, "行高", "%", func() {
 					n := components.NumberInput(c, &lh, 100, 300, 10)
-					n.Width(64).Height(30)
+					n.Width(62).Height(30)
 					if n.Changed() {
 						style.LineHeight = int(math.Round(lh))
 						dirty = true
@@ -47,7 +47,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				fs := float64(style.FontSize)
 				a.styleRibbonControl(c, "字号", "%", func() {
 					n := components.NumberInput(c, &fs, 60, 220, 5)
-					n.Width(64).Height(30)
+					n.Width(62).Height(30)
 					if n.Changed() {
 						style.FontSize = int(math.Round(fs))
 						dirty = true
@@ -57,7 +57,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				mt := float64(style.MarginTop)
 				a.styleRibbonControl(c, "段前距", "px", func() {
 					n := components.NumberInput(c, &mt, 0, 40, 1)
-					n.Width(58).Height(30)
+					n.Width(56).Height(30)
 					if n.Changed() {
 						style.MarginTop = int(math.Round(mt))
 						dirty = true
@@ -67,7 +67,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				indent := style.Indent
 				a.styleRibbonControl(c, "缩进", "em", func() {
 					n := components.NumberInput(c, &indent, 0, 4, 0.5)
-					n.Width(58).Height(30)
+					n.Width(56).Height(30)
 					if n.Changed() {
 						style.Indent = math.Round(indent*10) / 10
 						dirty = true
@@ -83,7 +83,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Text(c, "对齐").FontSize(12).TextColor(ft.Secondary).SingleLine()
 					sel := components.NativeSelect(c, &style.TextAlign, alignOpts)
-					sel.Trigger.Width(108).Height(30)
+					sel.Trigger.Width(112).Height(30)
 					if sel.Changed() {
 						dirty = true
 					}
@@ -103,7 +103,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
 						ui.Text(c, "阅读器").FontSize(12).TextColor(ft.Secondary).SingleLine()
 						sel := components.NativeSelect(c, &style.FontIndex, opts)
-						sel.Trigger.Width(204).Height(30)
+						sel.Trigger.Width(232).Height(30)
 						if sel.Changed() {
 							dirty = true
 						}

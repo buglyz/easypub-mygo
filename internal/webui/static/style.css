@@ -847,8 +847,14 @@ html[data-theme="dark"] .btn-primary .kbd {
 }
 
 .folio-running-head span:first-child {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folio-running-head span:last-child {
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
@@ -902,6 +908,9 @@ html[data-theme="dark"] .btn-primary .kbd {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .result-strip.is-error {
@@ -912,12 +921,14 @@ html[data-theme="dark"] .btn-primary .kbd {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .result-title-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .result-title {
@@ -925,6 +936,8 @@ html[data-theme="dark"] .btn-primary .kbd {
   font-size: 14px;
   font-weight: 500;
   color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .result-meta {
@@ -938,6 +951,7 @@ html[data-theme="dark"] .btn-primary .kbd {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .download-btn {
@@ -953,6 +967,9 @@ html[data-theme="dark"] .btn-primary .kbd {
   text-decoration: none;
   font-size: 13px;
   font-weight: 500;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   transition: background-color 140ms var(--ease);
 }
 
@@ -975,19 +992,22 @@ html[data-theme="dark"] .btn-primary .kbd {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .download-btn-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .download-btn-tag {
   font-size: 11px;
   opacity: 0.78;
-  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
 }
 
 /* ==========================================================================

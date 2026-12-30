@@ -156,13 +156,13 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 							ui.Row(c).FillWidth().Gap(12).Children(func() {
 								ui.Column(c).Grow(1).Gap(6).Children(func() {
 									ui.Text(c, "前段标识").FontSize(12).TextColor(ft.Secondary)
-									if components.TextBox(c, &split.SimpleRegP1, components.TextBoxOptions{}).FillWidth().Changed() {
+									if components.TextBox(c, &split.SimpleRegP1, components.TextBoxOptions{}).FillWidth().Height(32).Changed() {
 										dirty = true
 									}
 								})
 								ui.Column(c).Grow(1).Gap(6).Children(func() {
 									ui.Text(c, "尾段标识").FontSize(12).TextColor(ft.Secondary)
-									if components.TextBox(c, &split.SimpleRegP3, components.TextBoxOptions{}).FillWidth().Changed() {
+									if components.TextBox(c, &split.SimpleRegP3, components.TextBoxOptions{}).FillWidth().Height(32).Changed() {
 										dirty = true
 									}
 								})
@@ -174,13 +174,13 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 							}
 							fieldRow(c, "序号类型", func() {
 								sel := components.NativeSelect(c, &split.SimpleRegP2, numOpts)
-								sel.Trigger.FillWidth()
+								sel.Trigger.FillWidth().Height(32)
 								if sel.Changed() {
 									dirty = true
 								}
 							})
 							fieldRowWithHint(c, "扩展尾段", "选填", func() {
-								if components.TextBox(c, &split.SimpleRegExt, components.TextBoxOptions{}).FillWidth().Changed() {
+								if components.TextBox(c, &split.SimpleRegExt, components.TextBoxOptions{}).FillWidth().Height(32).Changed() {
 									dirty = true
 								}
 							})
@@ -190,7 +190,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 
 						case "full":
 							fieldRow(c, "完整正则表达式", func() {
-								if components.TextBox(c, &split.FullReg, components.TextBoxOptions{}).FillWidth().Changed() {
+								if components.TextBox(c, &split.FullReg, components.TextBoxOptions{}).FillWidth().Height(32).Changed() {
 									dirty = true
 								}
 							})
@@ -202,7 +202,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 									pOpts = append(pOpts, components.NativeSelectOption[string]{Value: r, Label: r})
 								}
 								sel := components.NativeSelect(c, &chosen, pOpts)
-								sel.Trigger.FillWidth()
+								sel.Trigger.FillWidth().Height(32)
 								if sel.Changed() && chosen != "" {
 									split.FullReg = chosen
 									dirty = true
@@ -213,7 +213,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 							cnt := float64(split.SplitCount)
 							fieldRow(c, "每章字数", func() {
 								n := components.NumberInput(c, &cnt, 500, 200000, 500)
-								n.FillWidth()
+								n.FillWidth().Height(32)
 								if n.Changed() {
 									split.SplitCount = int(cnt)
 									dirty = true

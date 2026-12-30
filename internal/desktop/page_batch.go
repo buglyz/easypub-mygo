@@ -150,8 +150,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 									a.WS.CancelBatch()
 								}
 							} else {
-								if components.Button(c, "开始批量转换", components.ButtonPrimary).Height(32).PaddingX(14).FontSize(12.5).
-									Disabled(strings.TrimSpace(inDir) == "" || task.Busy()).Clicked() {
+								if folioPrimaryButton(c, "开始批量转换", 32, 14, 12.5, strings.TrimSpace(inDir) == "" || task.Busy(), "").Clicked() {
 									a.WS.StartBatchAsync()
 								}
 							}
