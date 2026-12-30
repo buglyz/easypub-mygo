@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="EasyPub 桌面图标">
+  <defs>
+    <linearGradient id="coverGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3c3c44"/>
+      <stop offset="5%" stop-color="#2d2d34"/>
+      <stop offset="10%" stop-color="#232328"/>
+      <stop offset="100%" stop-color="#26262c"/>
+    </linearGradient>
+    <linearGradient id="coverShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="ribbonGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9e3912"/>
+      <stop offset="8%" stop-color="#bd481b"/>
+      <stop offset="100%" stop-color="#cf5626"/>
+    </linearGradient>
+    <linearGradient id="pagesGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d7d1c6"/>
+      <stop offset="9%" stop-color="#f7f4ee"/>
+      <stop offset="93%" stop-color="#f7f4ee"/>
+      <stop offset="100%" stop-color="#dfd9ce"/>
+    </linearGradient>
+    <linearGradient id="pageTopShadow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#171717" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#171717" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="coverClip">
+      <path d="M 266 154 H 770 A 24 24 0 0 1 792 178 V 846 A 24 24 0 0 1 770 870 H 266 A 36 36 0 0 1 232 834 V 190 A 36 36 0 0 1 266 154 Z"/>
+    </clipPath>
+    <clipPath id="pageClip">
+      <path d="M 288 790 H 774 V 848 H 288 A 29 29 0 0 1 288 790 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- 直接呈现精装书本造型（无外框、无底板卡片、透明背景） -->
+  <g transform="translate(512 512) scale(1.22) translate(-512 -512)">
+    <g clip-path="url(#coverClip)">
+      <!-- 封面与书背 -->
+      <rect x="232" y="154" width="560" height="716" fill="url(#coverGrad)"/>
+      <rect x="232" y="154" width="560" height="716" fill="url(#coverShade)"/>
+
+      <!-- 左侧书脊压槽与棱线 -->
+      <rect x="288" y="154" width="14" height="636" fill="#101013"/>
+      <rect x="302" y="154" width="3" height="636" fill="#46464f" opacity="0.78"/>
+
+      <!-- 封面压纹排线（视觉中心对齐封面主体区域） -->
+      <rect x="422" y="618" width="252" height="19" rx="5" fill="#767682"/>
+      <rect x="462" y="666" width="172" height="19" rx="5" fill="#5d5d67"/>
+
+      <!-- 朱红/印红燕尾丝带书签（严格对齐项目强调色 #bd481b） -->
+      <polygon points="614,152 718,152 718,554 666,506 614,554" fill="#09090b" opacity="0.34"/>
+      <polygon points="608,152 712,152 712,546 660,498 608,546" fill="url(#ribbonGrad)"/>
+
+      <!-- 底部书口纸页块 -->
+      <g clip-path="url(#pageClip)">
+        <rect x="259" y="790" width="515" height="58" fill="url(#pagesGrad)"/>
+        <rect x="259" y="790" width="515" height="12" fill="url(#pageTopShadow)"/>
+        <rect x="276" y="809" width="488" height="3.5" rx="1.75" fill="#c9c2b5"/>
+        <rect x="276" y="828" width="488" height="3.5" rx="1.75" fill="#c9c2b5"/>
+      </g>
+
+      <!-- 封底与右下包角 -->
+      <rect x="774" y="790" width="18" height="58" fill="#1a1a1f"/>
+      <rect x="232" y="848" width="560" height="22" fill="#1a1a1f"/>
+      <rect x="232" y="790" width="29" height="80" fill="#1a1a1f"/>
+    </g>
+  </g>
+</svg>

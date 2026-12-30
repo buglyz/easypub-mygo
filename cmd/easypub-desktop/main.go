@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -65,6 +66,7 @@ func main() {
 			Toasts:              components.ToastOptions{},
 		})
 		appUI.AttachWindow(shell.Window())
+		applyAppIcon(shell.Window())
 
 		openMu.Lock()
 		ready = true
@@ -83,6 +85,22 @@ func main() {
 
 	if err := mygo.App.Run(); err != nil {
 		log.Fatalf("启动 EasyPub 桌面端失败: %v", err)
+	}
+}
+
+// applyAppIcon 设置窗口标题栏/任务栏图标及 macOS Dock 图标。
+func applyAppIcon(win *mygo.Window) {
+	icon := desktop.AppIconPNG()
+	if len(icon) == 0 {
+		return
+	}
+	if err := win.SetIcon(icon); err != nil {
+		log.Printf("设置窗口图标失败: %v", err)
+	}
+	if runtime.GOOS == "darwin" {
+		if err := mygo.App.Dock.SetIcon(icon); err != nil {
+			log.Printf("设置 Dock 图标失败: %v", err)
+		}
 	}
 }
 

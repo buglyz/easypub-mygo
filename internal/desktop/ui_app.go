@@ -110,7 +110,6 @@ func (a *AppUI) Invalidate() {
 // BuildHeaderLeading 渲染顶栏左侧品牌标识与当前文件名（窄窗下自动收缩并避免挤压右侧按钮）。
 func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 	th := c.Theme()
-	ft := FolioTokens(th.Dark)
 	lm := currentLayout(c)
 
 	a.WS.Lock()
@@ -128,10 +127,15 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 
 	ui.Row(c).FillWidth().FillHeight().AlignItems(ui.Center).Gap(8).PaddingLeft(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Width(24).Height(24).Center().
-				Background(th.Surface).Border(1, ft.BorderStrong).Radius(6).Shrink(0).Children(func() {
-				components.Icon(c, lucide.Book()).Width(14).Height(14).TextColor(ft.AccentMark)
-			})
+			if bmp := AppIconBitmap(); bmp != nil {
+				components.Image(c, bmp).Width(24).Height(24).Fit(ui.Contain).Shrink(0)
+			} else {
+				ft := FolioTokens(th.Dark)
+				ui.Row(c).Width(24).Height(24).Center().
+					Background(th.Surface).Border(1, ft.BorderStrong).Radius(6).Shrink(0).Children(func() {
+					components.Icon(c, lucide.Book()).Width(14).Height(14).TextColor(ft.AccentMark)
+				})
+			}
 			ui.Text(c, "EasyPub").FontSize(14).FontWeight(600).TextColor(th.Text).SingleLine().Shrink(0)
 			if showFileName {
 				ui.Text(c, "·").FontSize(13).TextColor(th.TextMuted).SingleLine().Shrink(0)

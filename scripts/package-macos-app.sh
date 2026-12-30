@@ -52,6 +52,14 @@ if [[ -f "${REPO_ROOT}/configs/config.xml" ]]; then
   cp "${REPO_ROOT}/configs/config.xml" "${RESOURCES_DIR}/config.xml"
 fi
 
+# 随包附带 macOS 桌面图标。
+ICON_PLIST_ENTRY=""
+if [[ -f "${REPO_ROOT}/assets/${APP_NAME}.icns" ]]; then
+  cp "${REPO_ROOT}/assets/${APP_NAME}.icns" "${RESOURCES_DIR}/${APP_NAME}.icns"
+  ICON_PLIST_ENTRY="  <key>CFBundleIconFile</key>
+  <string>${APP_NAME}.icns</string>"
+fi
+
 # 写入标准 Apple PkgInfo 与 Info.plist。
 printf 'APPL????' > "${CONTENTS_DIR}/PkgInfo"
 
@@ -72,6 +80,7 @@ tee "${CONTENTS_DIR}/Info.plist" > /dev/null << EOF
   <string>${BUNDLE_VERSION}</string>
   <key>CFBundleExecutable</key>
   <string>${APP_NAME}</string>
+${ICON_PLIST_ENTRY}
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key>
