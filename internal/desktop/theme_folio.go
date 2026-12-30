@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"runtime"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -56,10 +57,13 @@ func FolioTokens(dark bool) FolioPalette {
 }
 
 // ClearFolioPalette 构造方向 C（澄明单轨流）的标准 ui.Theme。
+// 统一将基准字号收束至 13px、间距基数 3.5，使 Onevra 原生控件与标题/标签层级及高度严丝合缝。
 func ClearFolioPalette(dark bool) *ui.Theme {
 	if dark {
 		t := ui.DarkTheme()
 		t.Dark = true
+		t.FontSize = 13
+		t.Spacing = 3.5
 		t.Background = ui.Hex("#141415")
 		t.Surface = ui.Hex("#19191b")
 		t.SurfaceHover = ui.Hex("#232325")
@@ -83,6 +87,8 @@ func ClearFolioPalette(dark bool) *ui.Theme {
 	}
 
 	t := ui.LightTheme()
+	t.FontSize = 13
+	t.Spacing = 3.5
 	t.Background = ui.Hex("#fafafa")
 	t.Surface = ui.Hex("#ffffff")
 	t.SurfaceHover = ui.Hex("#f4f4f5")
@@ -165,4 +171,104 @@ func renderKeycap(c *ui.Context, text string, onPrimary bool) {
 // renderStatusDot 渲染 6px 实心语义状态点。
 func renderStatusDot(c *ui.Context, color ui.Color) {
 	ui.Box(c).Width(6).Height(6).Radius(3).Background(color).Shrink(0)
+}
+
+// folioSwitch 渲染方向 C 紧凑高对比开关：保留 MyGo 原生 SwitchBase 键盘与无障碍能力，
+// 暗色开启态以象牙白轨道配深墨滑块（#ededed + #141415），彻底消除白叠白问题。
+func folioSwitch(c *ui.Context, on *bool, label string) ui.Element {
+	th := c.Theme()
+	ft := FolioTokens(th.Dark)
+
+	var sw ui.Element
+	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+		const (
+			trackW float32 = 36
+			trackH float32 = 20
+			inset  float32 = 2
+			knobSz float32 = 16
+		)
+		travel := trackW - 2*inset - knobSz
+
+		sw = ui.SwitchBase(c, on).Size(trackW, trackH).Radius(trackH / 2).Label(label)
+		pos := sw.AnimateTo("folio-knob", boolToFloat(*on), ui.Animation{
+			Duration: 160 * time.Millisecond,
+			Ease:     ui.EaseInOut,
+		})
+
+		offTrack := th.Border.Mix(th.Text, 0.18)
+		onTrack := th.Accent
+		trackColor := offTrack.Mix(onTrack, pos)
+
+		var offKnob, onKnob ui.Color
+		if th.Dark {
+			offKnob = ft.Secondary
+			onKnob = th.AccentText // #141415 深墨滑块，在 #ededed 轨道上对比度 >15:1
+		} else {
+			offKnob = th.Surface
+			onKnob = th.AccentText // #ffffff 纯白滑块，在 #171717 轨道上对比度 >15:1
+		}
+		knobColor := offKnob.Mix(onKnob, pos)
+
+		sw.Background(trackColor).Draw(func(p *ui.Painter, r ui.Rect) {
+			kx := r.X + inset + pos*travel
+			ky := r.Y + inset
+			p.Fill(ui.Rect{X: kx, Y: ky, W: knobSz, H: knobSz}, knobColor, knobSz/2)
+		})
+
+		if label != "" {
+			lbl := ui.Text(c, label).FontSize(13).TextColor(th.Text).SingleLine()
+			if lbl.Clicked() {
+				*on = !*on
+				sw.SetChanged()
+			}
+		}
+	})
+	return sw
+}
+
+// folioSegmentedControl 渲染与顶栏三步导航及 WebUI .seg-tabs 一致的矩形嵌套圆角分段器（高 30px、圆角 8/6px、12px 字号）。
+func folioSegmentedControl(c *ui.Context, selected *int, labels ...string) bool {
+	th := c.Theme()
+	ft := FolioTokens(th.Dark)
+	changed := false
+
+	ui.Row(c).AlignItems(ui.Center).Gap(2).Padding(2).
+		Background(ft.Raised).Border(1, th.Border).Radius(8).Shrink(0).Children(func() {
+		for i, label := range labels {
+			idx := i
+			active := *selected == idx
+			b := ui.ButtonBase(c).Height(26).PaddingX(10).Radius(6).Label(label)
+			bg := ui.Color{}
+			border := ui.Color{}
+			fg := ft.Secondary
+			weight := 400
+			if active {
+				bg = th.Surface
+				border = th.Border
+				fg = th.Text
+				weight = 500
+			} else if b.Pressed() {
+				bg = th.SurfacePressed
+				fg = th.Text
+			} else if b.Hovered() {
+				bg = th.SurfaceHover
+				fg = th.Text
+			}
+			b.Background(bg).Border(1, border).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, label).FontSize(12).FontWeight(weight).TextColor(fg).SingleLine()
+			})
+			if b.Clicked() && *selected != idx {
+				*selected = idx
+				changed = true
+			}
+		}
+	})
+	return changed
+}
+
+func boolToFloat(b bool) float32 {
+	if b {
+		return 1
+	}
+	return 0
 }

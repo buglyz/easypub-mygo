@@ -129,6 +129,35 @@ func TestDetect_ReturnsChapterTitles(t *testing.T) {
 	}
 }
 
+func TestDetect_SamplePrefersTitledChapterOverUntitledPreface(t *testing.T) {
+	s := newTestServer(t)
+	content := "书名：长安旧事\n作者：沈墨\n第1章 秋雨入长安\n　　深秋的细雨落了整整一夜。\n"
+	body, ct := buildMultipart(t, map[string]string{
+		"splitMode":   "0",
+		"autoMark":    "true",
+		"removeBlank": "true",
+	}, "file", "book.txt", content)
+	req := httptest.NewRequest(http.MethodPost, "/api/detect", body)
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	s.handleDetect(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Sample struct {
+			Title      string   `json:"title"`
+			Paragraphs []string `json:"paragraphs"`
+		} `json:"sample"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if resp.Sample.Title != "第1章 秋雨入长安" {
+		t.Errorf("sample 应跳过无标题卷前段优先选首章: got=%+v", resp.Sample)
+	}
+}
+
 func TestDetect_SplitByCount(t *testing.T) {
 	s := newTestServer(t)
 	// 多行短文本，按字数切成多章。

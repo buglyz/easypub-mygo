@@ -77,7 +77,7 @@ func (a *AppUI) viewChaptersListPane(c *ui.Context) {
 			BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
 			searchBox := components.TextBox(c, &search, components.TextBoxOptions{
 				LeadingIcon: lucide.Search(),
-			}).FillWidth().Placeholder("筛选章节")
+			}).FillWidth().Height(32).Placeholder("筛选章节")
 			if searchBox.Changed() {
 				a.WS.Lock()
 				a.WS.ChapterSearch = search
@@ -160,7 +160,9 @@ func (a *AppUI) viewChapterRow(c *ui.Context, ch ChapterItem, isSelected, isEdit
 	row := ui.Column(c).FillWidth().Padding(8, 10).Gap(2).Children(func() {
 		if isEditing {
 			val := editVal
-			box := components.TextBox(c, &val, components.TextBoxOptions{}).FillWidth().Height(28)
+			box := components.TextBox(c, &val, components.TextBoxOptions{}).
+				FillWidth().Height(30).Placeholder("输入章节标题").
+				Background(th.Surface).Border(1, ft.AccentMark).AutoFocus()
 			if box.Changed() {
 				a.WS.Lock()
 				a.WS.EditingChapTitle = val
@@ -170,10 +172,10 @@ func (a *AppUI) viewChapterRow(c *ui.Context, ch ChapterItem, isSelected, isEdit
 				a.commitChapterRename(ch.ID, val)
 			}
 			ui.Row(c).Gap(6).PaddingTop(4).Children(func() {
-				if components.Button(c, "确定", components.ButtonPrimary).Height(24).PaddingX(8).FontSize(11.5).Clicked() {
+				if components.Button(c, "确定", components.ButtonPrimary).Height(24).PaddingX(10).FontSize(11.5).Clicked() {
 					a.commitChapterRename(ch.ID, val)
 				}
-				if components.Button(c, "取消", components.ButtonGhost).Height(24).PaddingX(8).FontSize(11.5).Clicked() {
+				if components.Button(c, "取消", components.ButtonGhost).Height(24).PaddingX(10).FontSize(11.5).Clicked() {
 					a.WS.Lock()
 					a.WS.EditingChapID = 0
 					a.WS.Unlock()

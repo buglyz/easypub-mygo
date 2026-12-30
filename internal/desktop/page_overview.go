@@ -57,7 +57,7 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 							ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(12).Children(func() {
 								fieldRow(c, "书名", func() {
 									box := components.TextBox(c, &title, components.TextBoxOptions{}).
-										FillWidth().Placeholder("从文件名或首行推断")
+										FillWidth().Height(32).Placeholder("从文件名或首行推断")
 									if box.Changed() {
 										a.WS.Lock()
 										a.WS.Title = title
@@ -67,7 +67,7 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 
 								fieldRow(c, "作者", func() {
 									box := components.TextBox(c, &author, components.TextBoxOptions{}).
-										FillWidth().Placeholder("选填")
+										FillWidth().Height(32).Placeholder("选填")
 									if box.Changed() {
 										a.WS.Lock()
 										a.WS.Author = author
@@ -101,7 +101,7 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 						fieldRowWithHint(c, "输出路径", "留空同目录生成", func() {
 							defaultName := strings.TrimSuffix(book.FileName, filepath.Ext(book.FileName)) + ".epub"
 							box := components.TextBox(c, &outputPath, components.TextBoxOptions{}).
-								FillWidth().Placeholder(defaultName)
+								FillWidth().Height(32).Placeholder(defaultName)
 							if box.Changed() {
 								a.WS.Lock()
 								a.WS.OutputPath = outputPath
@@ -151,49 +151,51 @@ func (a *AppUI) viewOverviewPage(c *ui.Context) {
 					})
 
 					// 转换状态 / 结果 / 错误条
-					a.viewOverviewStatusStrip(c, busy, busyMsg, lastConvert, statusMsg, statusIsErr)
+					a.viewOverviewStatusStrip(c, busy, busyMsg, lastConvert, statusMsg, statusIsErr, book.LossyDecode)
 				})
 
-				// 右页：首章（或当前选中章）实时版心预览
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(12).Children(func() {
-					ui.Row(c).FillWidth().PaddingX(4).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-						ui.Text(c, "首章排版实时预览").FontSize(12).TextColor(th.TextMuted)
-						ui.Row(c).Gap(4).Children(func() {
-							if components.Button(c, "进入章节校对", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
-								a.setActivePage(PageChapters)
-							}
-							if components.Button(c, "微调排版", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
-								a.setActivePage(PageStyle)
-							}
+				// 右页：首章（或当前选中章）实时版心预览，顶行与书页同置居中 MaxWidth(660) 容器严格齐边
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).FillWidth().MaxWidth(660).Gap(12).Children(func() {
+						ui.Row(c).FillWidth().PaddingX(2).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
+							ui.Text(c, "首章排版实时预览").FontSize(12).TextColor(th.TextMuted)
+							ui.Row(c).Gap(4).Children(func() {
+								if components.Button(c, "进入章节校对", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
+									a.setActivePage(PageChapters)
+								}
+								if components.Button(c, "微调排版", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
+									a.setActivePage(PageStyle)
+								}
+							})
 						})
-					})
 
-					if preview != nil {
-						renderFolioPaper(c, folioPaperOptions{
-							BookTitle:     title,
-							ChapterTitle:  preview.Title,
-							LineRange:     fmt.Sprintf("L%d–%d", preview.StartLine, preview.EndLine),
-							Paragraphs:    preview.Paragraphs,
-							Style:         styleCfg,
-							EReaderName:   ereaderName,
-							CharCount:     preview.CharCount,
-							ShowFootSpecs: true,
-							Dimmed:        false,
-							Truncated:     preview.Truncated,
-						})
-					} else {
-						ui.Column(c).FillWidth().MaxWidth(660).Padding(48, 32).Gap(12).Center().
-							Background(ft.Paper).Border(1, th.Border).Radius(10).Children(func() {
-							ui.Text(c, "暂无可预览的正文章节").FontSize(14).FontWeight(500).TextColor(th.Text)
-							ui.Text(c, "可调整分章规则后重新识别，或前往章节校对页手动切分").
-								FontSize(12.5).TextColor(th.TextMuted).TextAlign(ui.Center)
-							if components.Button(c, "打开分章规则", components.ButtonSecondary).Height(28).FontSize(12).Clicked() {
-								a.WS.Lock()
-								a.WS.ShowSplitRuleDialog = true
-								a.WS.Unlock()
-							}
-						})
-					}
+						if preview != nil {
+							renderFolioPaper(c, folioPaperOptions{
+								BookTitle:     title,
+								ChapterTitle:  preview.Title,
+								LineRange:     fmt.Sprintf("L%d–%d", preview.StartLine, preview.EndLine),
+								Paragraphs:    preview.Paragraphs,
+								Style:         styleCfg,
+								EReaderName:   ereaderName,
+								CharCount:     preview.CharCount,
+								ShowFootSpecs: true,
+								Dimmed:        false,
+								Truncated:     preview.Truncated,
+							})
+						} else {
+							ui.Column(c).FillWidth().Padding(48, 32).Gap(12).Center().
+								Background(ft.Paper).Border(1, th.Border).Radius(10).Children(func() {
+								ui.Text(c, "暂无可预览的正文章节").FontSize(14).FontWeight(500).TextColor(th.Text)
+								ui.Text(c, "可调整分章规则后重新识别，或前往章节校对页手动切分").
+									FontSize(12.5).TextColor(th.TextMuted).TextAlign(ui.Center)
+								if components.Button(c, "打开分章规则", components.ButtonSecondary).Height(28).FontSize(12).Clicked() {
+									a.WS.Lock()
+									a.WS.ShowSplitRuleDialog = true
+									a.WS.Unlock()
+								}
+							})
+						}
+					})
 				})
 			})
 		})
@@ -235,7 +237,7 @@ func (a *AppUI) viewOverviewBookCover(c *ui.Context, title, author, encoding str
 				if displayTitle == "" {
 					displayTitle = "未命名书籍"
 				}
-				ui.Text(c, displayTitle).Font(folioSerifFont).FontSize(14).FontWeight(600).
+				ui.Text(c, displayTitle).Font(folioSerifFont).FontSize(15).FontWeight(600).
 					LineHeight(1.3).TextColor(th.Text)
 				if strings.TrimSpace(author) != "" {
 					ui.Text(c, author).FontSize(11).TextColor(ft.Secondary).TruncateMiddle()
@@ -259,7 +261,7 @@ func (a *AppUI) folioSpecRow(c *ui.Context, key, val string) {
 	})
 }
 
-func (a *AppUI) viewOverviewStatusStrip(c *ui.Context, busy bool, busyMsg string, lastConvert *ConvertResponse, statusMsg string, statusIsErr bool) {
+func (a *AppUI) viewOverviewStatusStrip(c *ui.Context, busy bool, busyMsg string, lastConvert *ConvertResponse, statusMsg string, statusIsErr, lossyDecode bool) {
 	th := c.Theme()
 
 	if busy {
@@ -311,7 +313,8 @@ func (a *AppUI) viewOverviewStatusStrip(c *ui.Context, busy bool, busyMsg string
 		return
 	}
 
-	if statusIsErr && strings.TrimSpace(statusMsg) != "" {
+	// 有损编码已在主卡片内以琥珀告警条提示，不再于底部重复渲染红色错误条。
+	if statusIsErr && strings.TrimSpace(statusMsg) != "" && !(lossyDecode && strings.Contains(statusMsg, "编码有损")) {
 		ui.Box(c).FillWidth().Background(th.Surface).Border(1, th.Border).Radius(10).Clip().Children(func() {
 			ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(3).Background(th.Danger)
 			ui.Row(c).FillWidth().Padding(12, 16, 12, 18).AlignItems(ui.Center).Gap(8).Children(func() {

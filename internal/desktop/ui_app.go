@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -96,7 +97,7 @@ func (a *AppUI) Invalidate() {
 	a.Win.Invalidate()
 }
 
-// BuildHeaderLeading 渲染顶栏左侧品牌标识、当前文件名与居中三步流程导航。
+// BuildHeaderLeading 渲染顶栏左侧品牌标识、当前文件名与相对整窗居中的三步流程导航。
 func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
@@ -112,8 +113,20 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 	}
 	a.WS.Unlock()
 
+	// 计算相对整窗居中所需的右侧补偿：plain.Shell 将 HeaderLeading 放在 HeaderActions 与窗口按钮左侧，
+	// 常规/大窗下根据整窗宽度抵消右侧占位，让三步分段导航精确居中；小窗不足空间时自动退回均分占位避免重叠。
+	winW, _ := c.Size()
+	var rightReserve float32 = 304
+	if runtime.GOOS == "windows" {
+		rightReserve = 420
+	}
+	const navEstimate float32 = 220
+	const brandMinClear float32 = 228
+	rightGap := winW/2 - rightReserve - navEstimate/2
+	canTrueCenter := winW > 0 && rightGap >= 16 && (winW/2-navEstimate/2) >= brandMinClear
+
 	ui.Row(c).FillWidth().FillHeight().AlignItems(ui.Center).Gap(12).PaddingLeft(8).Children(func() {
-		// 左侧：平面装帧标 + 产品名 + 当前文件名
+		// 左侧：平面装帧标 + 产品名 + 当前文件名（严格单行中间省略）
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Width(24).Height(24).Center().
 				Background(th.Surface).Border(1, ft.BorderStrong).Radius(6).Shrink(0).Children(func() {
@@ -121,9 +134,9 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 			})
 			ui.Text(c, "EasyPub").FontSize(14).FontWeight(600).TextColor(th.Text).SingleLine().Shrink(0)
 			if book != nil {
-				ui.Text(c, "·").FontSize(13).TextColor(th.TextMuted).Shrink(0)
+				ui.Text(c, "·").FontSize(13).TextColor(th.TextMuted).SingleLine().Shrink(0)
 				ui.Text(c, book.FileName).FontSize(12.5).TextColor(th.TextMuted).
-					MaxWidth(160).Shrink(1).TruncateMiddle()
+					SingleLine().MaxWidth(150).Shrink(1).TruncateMiddle()
 			}
 		})
 
@@ -141,7 +154,11 @@ func (a *AppUI) BuildHeaderLeading(c *ui.Context) {
 			a.folioStepButton(c, "3", "排版", "", active == PageStyle, PageStyle)
 		})
 
-		ui.Spacer(c)
+		if canTrueCenter {
+			ui.Box(c).Width(rightGap).Shrink(0)
+		} else {
+			ui.Spacer(c)
+		}
 	})
 }
 
@@ -175,7 +192,7 @@ func (a *AppUI) folioStepButton(c *ui.Context, stepNum, label, meta string, acti
 			lblColor = th.Text
 			weight = 500
 		}
-		ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(lblColor).SingleLine()
+		ui.Text(c, label).FontSize(12.5).FontWeight(weight).TextColor(lblColor).SingleLine()
 
 		if meta != "" {
 			ui.Text(c, meta).Font(folioMonoFont).FontSize(11).FontFeatures("tnum").TextColor(th.TextMuted).SingleLine()
@@ -256,23 +273,30 @@ func (a *AppUI) BuildHeaderActions(c *ui.Context) {
 		}
 
 		// 全屏唯一主操作：生成 EPUB + 快捷键帽
+		// 禁用态使用清晰的石墨低对比面 + 静默边框与可读文字，避免暗色下象牙白被压暗后出现灰底暗字。
 		convLabel := "生成 EPUB"
 		if busy {
 			convLabel = "处理中..."
 		}
-		primaryBtn := components.Button(c, "", components.ButtonPrimary).
-			Label(convLabel).Height(28).PaddingX(10).Gap(6).Disabled(book == nil || busy)
-		primaryBtn.Children(func() {
-			ui.Text(c, convLabel).FontSize(12).FontWeight(500).TextColor(th.AccentText).SingleLine()
-			if !busy && book != nil {
+		disabled := book == nil || busy
+		if disabled {
+			ui.ButtonBase(c).Label(convLabel).Height(28).PaddingX(10).Radius(th.Radius).
+				Background(ft.Raised).Border(1, th.Border).
+				AlignItems(ui.Center).Justify(ui.Center).Disabled(true).Children(func() {
+				ui.Text(c, convLabel).FontSize(12).FontWeight(500).TextColor(th.TextMuted).SingleLine()
+			})
+		} else {
+			primaryBtn := components.Button(c, "", components.ButtonPrimary).
+				Label(convLabel).Height(28).PaddingX(10).Gap(6)
+			primaryBtn.Children(func() {
+				ui.Text(c, convLabel).FontSize(12).FontWeight(500).TextColor(th.AccentText).SingleLine()
 				renderKeycap(c, exportShortcutLabel(), true)
+			})
+			if primaryBtn.Clicked() {
+				a.WS.StartConvertAsync()
 			}
-		})
-		if primaryBtn.Clicked() {
-			a.WS.StartConvertAsync()
 		}
 	})
-	_ = ft
 }
 
 func (a *AppUI) folioHeaderIconBtn(c *ui.Context, icon *ui.SVG, tip string, active bool, showDot bool) ui.Element {
@@ -437,7 +461,7 @@ func (a *AppUI) coverImageSource() *ui.Bitmap {
 
 func sectionLabel(c *ui.Context, text string) {
 	th := c.Theme()
-	ui.Text(c, text).FontSize(13).FontWeight(500).TextColor(th.Text)
+	ui.Text(c, text).FontSize(14).FontWeight(500).TextColor(th.Text)
 }
 
 func fieldRow(c *ui.Context, label string, content func()) {

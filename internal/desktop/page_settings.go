@@ -39,14 +39,14 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 					sectionLabel(c, "输出目录策略")
 
-					if components.Switch(c, &outToSrc, "默认输出到源 TXT 所在目录").Changed() {
+					if folioSwitch(c, &outToSrc, "默认输出到源 TXT 所在目录").Changed() {
 						a.WS.SetOutputToSrc(outToSrc)
 					}
 					if !outToSrc {
 						fieldRow(c, "统一输出目录", func() {
-							ui.Row(c).FillWidth().Gap(8).Children(func() {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 								box := components.TextBox(c, &outFolder, components.TextBoxOptions{}).
-									Grow(1).Shrink(1).Placeholder("选择默认输出文件夹")
+									Grow(1).Shrink(1).Height(32).Placeholder("选择默认输出文件夹")
 								if box.Changed() {
 									a.WS.SetOutputFolder(outFolder)
 								}
@@ -69,7 +69,7 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 						ui.Text(c, "纯 Go 实现 · 免 KindleGen").Font(folioMonoFont).FontSize(11).TextColor(th.TextMuted)
 					})
 
-					if components.Switch(c, &enableMobi, "生成 EPUB 后自动输出 MOBI").Changed() {
+					if folioSwitch(c, &enableMobi, "生成 EPUB 后自动输出 MOBI").Changed() {
 						a.WS.SetEnableMobi(enableMobi)
 					}
 
@@ -83,7 +83,7 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 									{Value: 2, Label: "HUFF/CDIC 高压缩 (-c2)"},
 								}
 								sel := components.NativeSelect(c, &compress, compOpts)
-								sel.Trigger.FillWidth()
+								sel.Trigger.FillWidth().Height(32)
 								if sel.Changed() {
 									a.WS.SetKindleGenCompress(compress)
 								}
@@ -107,13 +107,13 @@ func (a *AppUI) viewSettingsPage(c *ui.Context) {
 							ui.Text(c, "短章筛选字数阈值").FontSize(12).TextColor(ft.Secondary)
 							thVal := float64(shortThreshold)
 							n := components.NumberInput(c, &thVal, 50, 5000, 50)
-							n.FillWidth()
+							n.FillWidth().Height(32)
 							if n.Changed() {
 								a.WS.SetShortChapThreshold(int(math.Round(thVal)))
 							}
 						})
-						ui.Column(c).Grow(1).PaddingTop(18).Children(func() {
-							if components.Switch(c, &alwaysOnTop, "窗口总在最前").Changed() {
+						ui.Column(c).Grow(1).PaddingTop(20).Children(func() {
+							if folioSwitch(c, &alwaysOnTop, "窗口总在最前").Changed() {
 								a.WS.SetAlwaysOnTop(alwaysOnTop)
 								if a.Win != nil {
 									a.Win.SetAlwaysOnTop(alwaysOnTop)

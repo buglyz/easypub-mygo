@@ -37,7 +37,7 @@ func (a *AppUI) viewInsertChapterDialog(c *ui.Context) {
 				})
 
 				fieldRowWithHint(c, "起始行号", "从 1 开始计数", func() {
-					box := components.TextBox(c, &lineStr, components.TextBoxOptions{}).FillWidth().Placeholder("例如 128")
+					box := components.TextBox(c, &lineStr, components.TextBoxOptions{}).FillWidth().Height(32).Placeholder("例如 128")
 					if box.Changed() {
 						a.WS.Lock()
 						a.WS.InsertLineText = lineStr
@@ -46,7 +46,7 @@ func (a *AppUI) viewInsertChapterDialog(c *ui.Context) {
 				})
 
 				fieldRowWithHint(c, "章节标题", "留空则取该行内容", func() {
-					box := components.TextBox(c, &title, components.TextBoxOptions{}).FillWidth().Placeholder("例如 第2章 新的起点")
+					box := components.TextBox(c, &title, components.TextBoxOptions{}).FillWidth().Height(32).Placeholder("例如 第2章 新的起点")
 					if box.Changed() {
 						a.WS.Lock()
 						a.WS.InsertTitle = title
@@ -145,7 +145,7 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 						}
 						fieldRow(c, "分章模式", func() {
 							sel := components.NativeSelect(c, &split.Mode, modeOptions)
-							sel.Trigger.FillWidth()
+							sel.Trigger.FillWidth().Height(32)
 							if sel.Changed() {
 								dirty = true
 							}
@@ -235,24 +235,24 @@ func (a *AppUI) viewSplitRuleDialog(c *ui.Context) {
 						})
 
 						ui.Divider(c)
-						if components.Switch(c, &split.RemoveBlankLine, "删除原文空行").Changed() {
+						if folioSwitch(c, &split.RemoveBlankLine, "删除原文空行").Changed() {
 							dirty = true
 						}
-						if components.Switch(c, &split.AddSpace, "段落之间增加空行").Changed() {
+						if folioSwitch(c, &split.AddSpace, "段落之间增加空行").Changed() {
 							dirty = true
 						}
 						if split.AddSpace {
 							sc := float64(split.AddSpaceCount)
 							fieldRow(c, "段间空行数", func() {
 								n := components.NumberInput(c, &sc, 1, 5, 1)
-								n.FillWidth()
+								n.FillWidth().Height(32)
 								if n.Changed() {
 									split.AddSpaceCount = int(sc)
 									dirty = true
 								}
 							})
 						}
-						if components.Switch(c, &split.ForceEmptyChapter, "保留无正文空章节").Changed() {
+						if folioSwitch(c, &split.ForceEmptyChapter, "保留无正文空章节").Changed() {
 							dirty = true
 						}
 					})

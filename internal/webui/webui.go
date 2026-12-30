@@ -472,11 +472,12 @@ func detectHandler(req *detectReq, text, encoding string) (map[string]interface{
 	return res, nil
 }
 
-// extractDetectSample 提取首个含正文的章节前若干段纯文本，供 WebUI 实时版心预览。
+// extractDetectSample 优先提取首个带章节标题且含正文的章节前若干段纯文本，
+// 若全书无标题（如整本一章模式）则回退至首个含正文的章节，供 WebUI 实时版心预览。
 func extractDetectSample(chapters []txt.Chapter) (string, []string) {
 	const maxParas = 4
 	const maxParaRunes = 280
-	for _, c := range chapters {
+	collect := func(c txt.Chapter) []string {
 		paras := make([]string, 0, maxParas)
 		for _, raw := range c.Body {
 			p := strings.TrimSpace(html.UnescapeString(raw))
@@ -488,7 +489,18 @@ func extractDetectSample(chapters []txt.Chapter) (string, []string) {
 				break
 			}
 		}
-		if len(paras) > 0 {
+		return paras
+	}
+	for _, c := range chapters {
+		if strings.TrimSpace(c.Title) == "" {
+			continue
+		}
+		if paras := collect(c); len(paras) > 0 {
+			return strings.TrimSpace(c.Title), paras
+		}
+	}
+	for _, c := range chapters {
+		if paras := collect(c); len(paras) > 0 {
 			title := strings.TrimSpace(c.Title)
 			if title == "" {
 				title = "首章正文"

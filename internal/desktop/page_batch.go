@@ -55,9 +55,9 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 				ui.Column(c).FillWidth().Padding(20).Gap(16).
 					Background(th.Surface).Border(1, th.Border).Radius(12).Children(func() {
 					fieldRowWithHint(c, "输入目录", "支持直接拖入文件夹到窗口", func() {
-						ui.Row(c).FillWidth().Gap(8).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 							box := components.TextBox(c, &inDir, components.TextBoxOptions{}).
-								Grow(1).Shrink(1).Placeholder("选择包含 TXT 的目录").Disabled(running)
+								Grow(1).Shrink(1).Height(32).Placeholder("选择包含 TXT 的目录").Disabled(running)
 							if box.Changed() {
 								a.WS.Lock()
 								a.WS.BatchInputDir = inDir
@@ -78,9 +78,9 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 					})
 
 					fieldRowWithHint(c, "输出目录", "留空则输出到输入目录", func() {
-						ui.Row(c).FillWidth().Gap(8).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 							box := components.TextBox(c, &outDir, components.TextBoxOptions{}).
-								Grow(1).Shrink(1).Placeholder("默认与输入目录相同").Disabled(running)
+								Grow(1).Shrink(1).Height(32).Placeholder("默认与输入目录相同").Disabled(running)
 							if box.Changed() {
 								a.WS.Lock()
 								a.WS.BatchOutputDir = outDir
@@ -101,7 +101,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 						ui.Column(c).Grow(1).Shrink(1).Gap(6).Children(func() {
 							ui.Text(c, "统一作者").FontSize(12).TextColor(ft.Secondary)
 							box := components.TextBox(c, &author, components.TextBoxOptions{}).
-								FillWidth().Placeholder("选填").Disabled(running)
+								FillWidth().Height(32).Placeholder("选填").Disabled(running)
 							if box.Changed() {
 								a.WS.Lock()
 								a.WS.BatchAuthor = author
@@ -112,7 +112,7 @@ func (a *AppUI) viewBatchPage(c *ui.Context) {
 							ui.Text(c, "并发线程数").FontSize(12).TextColor(ft.Secondary)
 							jf := float64(jobs)
 							n := components.NumberInput(c, &jf, 1, 32, 1)
-							n.FillWidth().Disabled(running)
+							n.FillWidth().Height(32).Disabled(running)
 							if n.Changed() {
 								a.WS.Lock()
 								a.WS.BatchJobs = int(math.Round(jf))

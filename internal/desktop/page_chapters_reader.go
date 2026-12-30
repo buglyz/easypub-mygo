@@ -61,7 +61,7 @@ func (a *AppUI) viewChaptersReaderPane(c *ui.Context) {
 				if selectedChap != nil {
 					a.viewQuickChapterActions(c, *selectedChap)
 				}
-				components.Tabs(c, &a.previewModeTab, components.TabsSegmented, "排版预览", "原始行号")
+				folioSegmentedControl(c, &a.previewModeTab, "排版预览", "原始行号")
 			})
 		})
 

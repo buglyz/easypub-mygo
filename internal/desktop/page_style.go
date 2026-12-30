@@ -28,14 +28,16 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 	dirty := false
 
 	ui.Column(c).Fill().Background(th.Background).Children(func() {
-		// 方向 C 顶部单行参数工具条：把 80%+ 面积让给下方真实版心
-		ui.Row(c).FillWidth().Padding(12, 24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Wrap().
+		// 方向 C 顶部紧凑参数工具条：
+		// 常规/大窗（>=1160px）单行排布且下拉框零截断；920px 小窗整洁收束为两行且操作按钮保持右对齐。
+		ui.Row(c).FillWidth().Padding(10, 20).AlignItems(ui.Center).Gap(10).Wrap().
 			Background(th.Surface).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
+			// 第一组：核心排版数值与对齐方式
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Shrink(0).Children(func() {
 				lh := float64(style.LineHeight)
 				a.styleRibbonControl(c, "行高", "%", func() {
 					n := components.NumberInput(c, &lh, 100, 300, 10)
-					n.Width(80)
+					n.Width(64).Height(30)
 					if n.Changed() {
 						style.LineHeight = int(math.Round(lh))
 						dirty = true
@@ -45,7 +47,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				fs := float64(style.FontSize)
 				a.styleRibbonControl(c, "字号", "%", func() {
 					n := components.NumberInput(c, &fs, 60, 220, 5)
-					n.Width(80)
+					n.Width(64).Height(30)
 					if n.Changed() {
 						style.FontSize = int(math.Round(fs))
 						dirty = true
@@ -55,7 +57,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				mt := float64(style.MarginTop)
 				a.styleRibbonControl(c, "段前距", "px", func() {
 					n := components.NumberInput(c, &mt, 0, 40, 1)
-					n.Width(72)
+					n.Width(58).Height(30)
 					if n.Changed() {
 						style.MarginTop = int(math.Round(mt))
 						dirty = true
@@ -65,7 +67,7 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 				indent := style.Indent
 				a.styleRibbonControl(c, "缩进", "em", func() {
 					n := components.NumberInput(c, &indent, 0, 4, 0.5)
-					n.Width(72)
+					n.Width(58).Height(30)
 					if n.Changed() {
 						style.Indent = math.Round(indent*10) / 10
 						dirty = true
@@ -79,14 +81,17 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 					{Value: 3, Label: "右对齐"},
 				}
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, "对齐").FontSize(12).TextColor(ft.Secondary)
+					ui.Text(c, "对齐").FontSize(12).TextColor(ft.Secondary).SingleLine()
 					sel := components.NativeSelect(c, &style.TextAlign, alignOpts)
-					sel.Trigger.Width(104)
+					sel.Trigger.Width(108).Height(30)
 					if sel.Changed() {
 						dirty = true
 					}
 				})
+			})
 
+			// 第二组：阅读器方案 + 弹性空白 + 恢复默认/保存配置（小窗折至第 2 行时按钮仍贴右）
+			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(10).Children(func() {
 				if len(ereaders) > 0 {
 					opts := make([]components.NativeSelectOption[int], 0, len(ereaders))
 					for _, er := range ereaders {
@@ -95,32 +100,34 @@ func (a *AppUI) viewStylePage(c *ui.Context) {
 							Label: er.Name,
 						})
 					}
-					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Text(c, "阅读器").FontSize(12).TextColor(ft.Secondary)
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+						ui.Text(c, "阅读器").FontSize(12).TextColor(ft.Secondary).SingleLine()
 						sel := components.NativeSelect(c, &style.FontIndex, opts)
-						sel.Trigger.Width(164)
+						sel.Trigger.Width(204).Height(30)
 						if sel.Changed() {
 							dirty = true
 						}
 					})
 				}
-			})
 
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-				if components.Button(c, "恢复默认", components.ButtonGhost).Height(28).PaddingX(10).FontSize(12).Clicked() {
-					style = StyleConfig{
-						LineHeight: 120,
-						FontSize:   100,
-						MarginTop:  5,
-						Indent:     0,
-						TextAlign:  0,
-						FontIndex:  style.FontIndex,
+				ui.Spacer(c)
+
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
+					if components.Button(c, "恢复默认", components.ButtonGhost).Height(30).PaddingX(10).FontSize(12).Clicked() {
+						style = StyleConfig{
+							LineHeight: 120,
+							FontSize:   100,
+							MarginTop:  5,
+							Indent:     0,
+							TextAlign:  0,
+							FontIndex:  style.FontIndex,
+						}
+						dirty = true
 					}
-					dirty = true
-				}
-				if components.Button(c, "保存配置", components.ButtonSecondary).Height(28).PaddingX(10).FontSize(12).Clicked() {
-					a.saveCurrentConfig()
-				}
+					if components.Button(c, "保存配置", components.ButtonSecondary).Height(30).PaddingX(10).FontSize(12).Clicked() {
+						a.saveCurrentConfig()
+					}
+				})
 			})
 		})
 
@@ -168,10 +175,10 @@ func (a *AppUI) styleRibbonControl(c *ui.Context, label, unit string, input func
 	th := c.Theme()
 	ft := FolioTokens(th.Dark)
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(ft.Secondary)
+		ui.Text(c, label).FontSize(12).TextColor(ft.Secondary).SingleLine()
 		input()
 		if unit != "" {
-			ui.Text(c, unit).Font(folioMonoFont).FontSize(11.5).TextColor(th.TextMuted)
+			ui.Text(c, unit).Font(folioMonoFont).FontSize(11.5).TextColor(th.TextMuted).SingleLine()
 		}
 	})
 }

@@ -268,8 +268,9 @@ func (w *Workspace) LoadBookAsync(path string) {
 		var preview *ChapterPreview
 		selectedID := 0
 		if derr == nil && len(chapters) > 0 {
-			selectedID = chapters[0].ID
-			preview, _ = w.Service.GetChapterPreview(chapters[0], splitCfg)
+			target := defaultPreviewChapter(chapters)
+			selectedID = target.ID
+			preview, _ = w.Service.GetChapterPreview(target, splitCfg)
 		}
 
 		w.mu.Lock()
@@ -339,8 +340,9 @@ func (w *Workspace) RedetectChaptersAsync() {
 		var preview *ChapterPreview
 		selectedID := 0
 		if err == nil && len(chapters) > 0 {
-			selectedID = chapters[0].ID
-			preview, _ = w.Service.GetChapterPreview(chapters[0], splitCfg)
+			target := defaultPreviewChapter(chapters)
+			selectedID = target.ID
+			preview, _ = w.Service.GetChapterPreview(target, splitCfg)
 		}
 		w.mu.Lock()
 		w.Task = TaskIdle
@@ -451,4 +453,19 @@ func (w *Workspace) SetShortChapThreshold(v int) {
 	w.mu.Lock()
 	w.ShortChapThreshold = v
 	w.mu.Unlock()
+}
+
+// defaultPreviewChapter 优先选择首个带章节标题的正文章节，避免带 2 行无标题卷前段时首屏只展示书名作者。
+func defaultPreviewChapter(chapters []ChapterItem) ChapterItem {
+	for _, ch := range chapters {
+		if ch.State == "normal" && strings.TrimSpace(ch.Title) != "" && ch.CharCount > 0 {
+			return ch
+		}
+	}
+	for _, ch := range chapters {
+		if ch.State == "normal" && ch.CharCount > 0 {
+			return ch
+		}
+	}
+	return chapters[0]
 }
